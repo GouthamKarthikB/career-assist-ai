@@ -1,0 +1,27 @@
+# Sample settings. Copy to private/settings.yaml and edit (private/ is git-ignored).
+
+search:
+  tracks:
+    ai: [AI Engineer, AI/ML Engineer, Machine Learning Engineer, GenAI Engineer]
+    fullstack: [Full Stack Developer, React Developer, Frontend Developer, React Native Developer]
+    backend: [Python Developer, Django Developer, Java Backend Developer, Spring Boot Developer]
+  locations: [Bangalore, Remote]
+  min_match_score: 70
+
+salary:
+  min_lpa: 15                 # skip jobs whose disclosed max salary is below this
+  allow_undisclosed: true     # most postings hide salary; keep them but flag them
+
+candidate:
+  current_ctc_lpa: 0
+  expected_ctc_lpa: 0
+  notice_period: "Immediate"
+
+limits:
+  applications_per_day: 20
+  connection_requests_per_day: 12
+
+# Companies to never apply to and whose employees must never be contacted.
+blocklist:
+  companies:
+    - Example Corp

@@ -1,0 +1,43 @@
+# Sample (fictional) master profile. Copy to private/profile.yaml and replace with your own facts.
+name: Alex Student
+contact:
+  phone: "+91 90000 00000"
+  email: alex.student@example.com
+  location: Bangalore, Karnataka
+  linkedin: https://www.linkedin.com/in/example
+  github: https://github.com/example
+
+summary: >-
+  Software developer experienced in building REST APIs with Python and Django and
+  responsive interfaces with React.
+
+skills:
+  Programming Languages: [Python, JavaScript]
+  Backend: [Django, Django REST Framework, REST APIs]
+  Frontend: [React, HTML, CSS]
+  Database: [PostgreSQL]
+  Tools: [Git, Docker]
+
+experience:
+  - company: Example Software Pvt Ltd
+    title: Software Engineer
+    location: Bangalore, Karnataka
+    start: "2024-07"
+    end: present
+    bullets:
+      - Built REST APIs using Django REST Framework for an internal analytics dashboard.
+      - Developed React components and integrated them with backend APIs.
+
+platforms: []
+
+projects:
+  - name: Library Management System
+    bullets:
+      - Developed a library management web application using Django and PostgreSQL.
+
+education:
+  - degree: B.E. - Computer Science
+    institution: Example Institute of Technology
+    start: "2020"
+    end: "2024"
+    score: "CGPA: 8.0/10"

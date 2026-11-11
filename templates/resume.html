@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>{{ r.name }} - Resume</title>
+<style>
+  @page { size: A4; margin: 14mm 15mm; }
+  * { box-sizing: border-box; }
+  body { font-family: "Times New Roman", Georgia, serif; font-size: 10.5pt; line-height: 1.32; color: #111; margin: 0; }
+  h1 { font-size: 20pt; letter-spacing: 1px; text-align: center; margin: 0 0 2px; text-transform: uppercase; }
+  .headline { text-align: center; font-size: 11pt; margin-bottom: 3px; }
+  .contact { text-align: center; font-size: 10pt; margin-bottom: 8px; }
+  .contact a { color: #111; text-decoration: none; }
+  h2 { font-size: 11pt; text-transform: uppercase; border-bottom: 1px solid #111; margin: 10px 0 5px; padding-bottom: 1px; }
+  h3 { font-size: 10.5pt; margin: 6px 0 2px; }
+  .row { display: flex; justify-content: space-between; }
+  .sub { font-style: italic; }
+  ul { margin: 2px 0 4px; padding-left: 18px; }
+  li { margin-bottom: 2px; }
+  table.skills td { padding: 0 10px 1px 0; vertical-align: top; }
+  table.skills td:first-child { font-weight: bold; white-space: nowrap; }
+  section { page-break-inside: auto; }
+</style>
+</head>
+<body>
+<h1>{{ r.name }}</h1>
+{% if r.headline %}<div class="headline">{{ r.headline }}</div>{% endif %}
+<div class="contact">
+  {{ r.contact.phone }} &middot; {{ r.contact.location }} &middot; {{ r.contact.email }}
+  {% if r.contact.linkedin %} &middot; <a href="{{ r.contact.linkedin }}">{{ r.contact.linkedin | replace("https://", "") | replace("www.", "") }}</a>{% endif %}
+  {% if r.contact.github %} &middot; <a href="{{ r.contact.github }}">{{ r.contact.github | replace("https://", "") }}</a>{% endif %}
+</div>
+
+<h2>Professional Summary</h2>
+<div>{{ r.summary }}</div>
+
+<h2>Technical Skills</h2>
+<table class="skills">
+{% for g in r.skill_groups %}<tr><td>{{ g.category }}</td><td>{{ g.skills | join(", ") }}</td></tr>{% endfor %}
+</table>
+
+<h2>Professional Experience</h2>
+{% for e in r.experience %}
+<div class="row"><strong>{{ e.company }}</strong><span>{{ e.location }}</span></div>
+<div class="row"><span class="sub">{{ e.title }}</span><span>{{ e.start | fmt_month }} &ndash; {{ e.end | fmt_month }}</span></div>
+<ul>{% for b in e.bullets %}<li>{{ b }}</li>{% endfor %}</ul>
+{% endfor %}
+
+{% if r.platforms %}
+<h2>Platforms</h2>
+{% for p in r.platforms %}
+<h3>{{ p.name }}</h3>
+<ul>{% for b in p.bullets %}<li>{{ b }}</li>{% endfor %}</ul>
+{% endfor %}
+{% endif %}
+
+{% if r.projects %}
+<h2>Projects</h2>
+{% for p in r.projects %}
+<h3>{{ p.name }}</h3>
+<ul>{% for b in p.bullets %}<li>{{ b }}</li>{% endfor %}</ul>
+{% endfor %}
+{% endif %}
+
+<h2>Education</h2>
+{% for ed in r.education %}
+<div class="row"><strong>{{ ed.degree }}</strong><span>{{ ed.start }} &ndash; {{ ed.end }}</span></div>
+<div class="row"><span>{{ ed.institution }}</span><span>{{ ed.score }}</span></div>
+{% endfor %}
+</body>
+</html>

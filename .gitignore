@@ -1,0 +1,14 @@
+# Secrets & personal data - never commit
+.env
+private/
+output/
+browser_profile/
+*.db
+*.sqlite3
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+.pytest_cache/
