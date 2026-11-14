@@ -4,7 +4,7 @@ An AI-powered career assistant that analyses job descriptions (JDs) against a ca
 profile, computes an **explainable match score**, and generates **tailored, ATS-friendly resumes**,
 without fabricating experience.
 
-Built with Python, the Google Gemini API, Pydantic structured outputs, Jinja2, Playwright, BeautifulSoup and SQLite.
+Built with Python, the Google Gemini API, Pydantic structured outputs, Jinja2, Playwright, BeautifulSoup, SQLite and Streamlit.
 
 ## Key ideas
 
@@ -68,11 +68,25 @@ python -m career_assist stats
 - Tunables (searches per run, delays, posted-within days, title exclusions) are under `discovery:` and
   `search:` in the settings file.
 
+### Review dashboard
+
+```bash
+python -m career_assist dashboard                 # opens http://localhost:8501
+```
+
+- Review queue sorted by match score, with filters (status, source, track, score, text search).
+- Per listing: matched / missing skills, role summary, salary, experience, Easy Apply vs company site,
+  full description, notes.
+- Actions: approve, skip, mark applied, any other status; approve/apply are refused for excluded companies.
+- One-click grounded resume tailoring with PDF download (guardrail corrections are shown).
+- Score pending listings with Gemini from the sidebar; activity log of every status change.
+- Nothing is submitted from the dashboard - approval only queues a listing for the next step.
+
 ## Roadmap
 
 - [x] Phase 1: JD analysis, match scoring, grounded resume tailoring, PDF export
 - [x] Phase 2: listing discovery (LinkedIn, Naukri) and tracker (SQLite)
-- [ ] Phase 3: review dashboard (Streamlit)
+- [x] Phase 3: review dashboard (Streamlit)
 - [ ] Phase 4: assisted application workflow
 - [ ] Phase 5: outreach message drafting
 - [ ] Phase 6: scheduling and analytics

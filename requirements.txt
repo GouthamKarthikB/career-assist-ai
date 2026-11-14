@@ -4,5 +4,6 @@ python-dotenv>=1.0
 PyYAML>=6.0
 Jinja2>=3.1
 beautifulsoup4>=4.12
+streamlit>=1.40
 playwright>=1.45
 pytest>=8.0

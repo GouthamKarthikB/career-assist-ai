@@ -7,7 +7,10 @@ The LLM output is validated against the master profile:
 """
 from __future__ import annotations
 
+import json
 import re
+from datetime import date
+from pathlib import Path
 
 from pydantic import BaseModel, Field
 
@@ -191,3 +194,22 @@ def validate(draft: TailoredResume, profile: dict, sections: dict[str, dict],
         "education": profile.get("education", []),
         "audit": audit,
     }
+
+
+def write_tailored_resume(profile: dict, jd_text: str, analysis: JDAnalysis, meta: dict | None = None,
+                          out_root: Path | None = None) -> tuple[Path, list[str]]:
+    """Tailor, validate and write resume.html / resume PDF / jd.txt / analysis.json. Returns (pdf, audit)."""
+    from .config import OUTPUT, slug
+    from .render import html_to_pdf, render_html
+
+    resume = tailor_resume(profile, jd_text, analysis)
+    out_dir = (out_root or OUTPUT) / f"{date.today()}_{slug(analysis.company)}_{slug(analysis.job_title)}"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    html = render_html(resume)
+    (out_dir / "resume.html").write_text(html, encoding="utf-8")
+    (out_dir / "jd.txt").write_text(jd_text, encoding="utf-8")
+    (out_dir / "analysis.json").write_text(json.dumps(
+        {**(meta or {}), **analysis.model_dump(), "guardrail_audit": resume["audit"]}, indent=2), encoding="utf-8")
+    pdf = out_dir / f"{slug(profile['name']).replace('-', '_').title()}_Resume.pdf"
+    html_to_pdf(html, pdf)
+    return pdf, resume["audit"]

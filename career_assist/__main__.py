@@ -12,18 +12,17 @@
   show <id>                 full details of one tracked job
   set-status <id> <status>  move a job through the pipeline (e.g. approved, applied, rejected)
   stats                     counts per status + today's activity
+  dashboard                 open the review dashboard in your browser (Streamlit)
 """
 from __future__ import annotations
 
 import argparse
 import json
-import re
 import sys
-from datetime import date
 from pathlib import Path
 
 from .blocklist import Blocklist
-from .config import OUTPUT, experience_years, load_profile, load_settings
+from .config import OUTPUT, load_profile, load_settings
 
 
 def _read_jd(path: str) -> str:
@@ -31,10 +30,6 @@ def _read_jd(path: str) -> str:
     if len(text.strip()) < 50:
         raise SystemExit("Job description looks empty - paste the full JD text into the file.")
     return text
-
-
-def _slug(s: str) -> str:
-    return re.sub(r"[^a-z0-9]+", "-", s.lower()).strip("-")[:40] or "x"
 
 
 def _analyze(jd_text: str, profile: dict, settings: dict):
@@ -59,8 +54,7 @@ def cmd_analyze(args) -> None:
 
 
 def cmd_tailor(args) -> None:
-    from .render import html_to_pdf, render_html
-    from .tailor import tailor_resume
+    from .tailor import write_tailored_resume
 
     profile, settings = load_profile(), load_settings()
     jd_text = _read_jd(args.jd)
@@ -68,22 +62,11 @@ def cmd_tailor(args) -> None:
     if verdict == "SKIP" and not args.force:
         print("Not tailoring (verdict SKIP). Use --force to tailor anyway.")
         return
-
-    resume = tailor_resume(profile, jd_text, analysis)
-    out_dir = OUTPUT / f"{date.today()}_{_slug(analysis.company)}_{_slug(analysis.job_title)}"
-    out_dir.mkdir(parents=True, exist_ok=True)
-    html = render_html(resume)
-    (out_dir / "resume.html").write_text(html, encoding="utf-8")
-    (out_dir / "jd.txt").write_text(jd_text, encoding="utf-8")
-    (out_dir / "analysis.json").write_text(json.dumps(
-        {"score": score, "salary_ok": sal_ok, "verdict": verdict, **analysis.model_dump(),
-         "guardrail_audit": resume["audit"]}, indent=2), encoding="utf-8")
-    pdf = out_dir / f"{_slug(profile['name']).replace('-', '_').title()}_Resume.pdf"
-    html_to_pdf(html, pdf)
-
-    if resume["audit"]:
+    pdf, audit = write_tailored_resume(profile, jd_text, analysis,
+                                       {"score": score, "salary_ok": sal_ok, "verdict": verdict})
+    if audit:
         print("Guardrail corrections (AI tried to add things not in your profile):")
-        for line in resume["audit"]:
+        for line in audit:
             print(f"  - {line}")
     print(f"Resume written to: {pdf}")
 
@@ -183,6 +166,18 @@ def cmd_stats(args) -> None:
     print(f"Today: applied {t.count_today('status:applied')}/{lim.get('applications_per_day', 20)}")
 
 
+def cmd_dashboard(args) -> None:
+    import subprocess
+    from pathlib import Path
+
+    app = Path(__file__).with_name("dashboard.py")
+    cmd = [sys.executable, "-m", "streamlit", "run", str(app), "--server.port", str(args.port),
+           "--browser.gatherUsageStats", "false"]
+    if args.no_browser:
+        cmd += ["--server.headless", "true"]
+    raise SystemExit(subprocess.call(cmd))
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="career_assist", description="AI resume-JD matching assistant")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -230,6 +225,10 @@ def main() -> None:
     ss.set_defaults(func=cmd_set_status)
     st = sub.add_parser("stats", help="pipeline counts")
     st.set_defaults(func=cmd_stats)
+    db = sub.add_parser("dashboard", help="open the review dashboard")
+    db.add_argument("--port", type=int, default=8501)
+    db.add_argument("--no-browser", action="store_true", help="don't open a browser tab")
+    db.set_defaults(func=cmd_dashboard)
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(errors="replace")
     args = parser.parse_args()

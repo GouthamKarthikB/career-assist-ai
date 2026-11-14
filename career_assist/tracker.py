@@ -52,6 +52,7 @@ CREATE TABLE IF NOT EXISTS jobs (
     salary_ok       INTEGER,
     analysis_json   TEXT,
     notes           TEXT NOT NULL DEFAULT '',
+    resume_path     TEXT NOT NULL DEFAULT '',
     discovered_at   TEXT NOT NULL,
     updated_at      TEXT NOT NULL,
     UNIQUE (source, external_id)
@@ -98,10 +99,18 @@ class Tracker:
         self.db = sqlite3.connect(str(path))
         self.db.row_factory = sqlite3.Row
         self.db.executescript(_SCHEMA)
+        self._migrate()
         self.blocklist = blocklist or Blocklist([])
 
     def close(self) -> None:
         self.db.close()
+
+    def _migrate(self) -> None:
+        """Add columns introduced after a database was first created."""
+        cols = {r["name"] for r in self.db.execute("PRAGMA table_info(jobs)")}
+        if "resume_path" not in cols:
+            self.db.execute("ALTER TABLE jobs ADD COLUMN resume_path TEXT NOT NULL DEFAULT ''")
+            self.db.commit()
 
     # ---- jobs -------------------------------------------------------------------------------
     def find(self, source: str, external_id: str) -> sqlite3.Row | None:
@@ -188,20 +197,43 @@ class Tracker:
             "SELECT * FROM jobs WHERE status='new' AND description IS NOT NULL AND description != '' "
             "ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
 
-    def jobs(self, status: str | None = None, source: str | None = None, min_score: int | None = None,
+    def jobs(self, status: str | list[str] | None = None, source: str | None = None,
+             min_score: int | None = None, track: str | None = None, text: str = "",
              limit: int = 50) -> list[sqlite3.Row]:
         q, args = "SELECT * FROM jobs WHERE 1=1", []
+        if isinstance(status, str):
+            status = [status]
         if status:
-            q += " AND status=?"
-            args.append(status)
+            q += f" AND status IN ({','.join('?' * len(status))})"
+            args += list(status)
         if source:
             q += " AND source=?"
             args.append(source)
         if min_score is not None:
             q += " AND score >= ?"
             args.append(min_score)
+        if track:
+            q += " AND track=?"
+            args.append(track)
+        if text.strip():
+            q += " AND (title LIKE ? OR company LIKE ? OR location LIKE ?)"
+            args += [f"%{text.strip()}%"] * 3
         q += " ORDER BY COALESCE(score, -1) DESC, id DESC LIMIT ?"
         return self.db.execute(q, (*args, limit)).fetchall()
+
+    def set_notes(self, job_id: int, notes: str) -> None:
+        self.db.execute("UPDATE jobs SET notes=?, updated_at=? WHERE id=?", (notes, _now(), job_id))
+        self.db.commit()
+
+    def set_resume(self, job_id: int, path: str) -> None:
+        self.db.execute("UPDATE jobs SET resume_path=?, updated_at=? WHERE id=?", (path, _now(), job_id))
+        self._event(job_id, "resume_tailored", path)
+        self.db.commit()
+
+    def recent_events(self, limit: int = 100) -> list[sqlite3.Row]:
+        return self.db.execute(
+            "SELECT e.at, e.kind, e.detail, e.job_id, j.title, j.company FROM events e "
+            "LEFT JOIN jobs j ON j.id = e.job_id ORDER BY e.id DESC LIMIT ?", (limit,)).fetchall()
 
     def stats(self) -> dict[str, int]:
         return {r["status"]: r["n"] for r in
