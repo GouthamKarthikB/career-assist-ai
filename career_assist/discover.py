@@ -64,7 +64,11 @@ def is_relevant_title(title: str, settings: dict) -> bool:
     if not (settings.get("search") or {}).get("require_relevant_title", True):
         return True
     words = relevance_words(settings)
-    return not words or bool(_title_words(title) & words)
+    tw = _title_words(title)
+    # Generic SDE / software engineer titles are your core role - let the JD scoring decide.
+    if "sde" in tw or ("software" in tw and tw & {"engineer", "developer", "development", "engineering"}):
+        return True
+    return not words or bool(tw & words)
 
 
 def discovery_settings(settings: dict) -> dict:

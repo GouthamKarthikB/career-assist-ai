@@ -139,10 +139,11 @@ def test_prefilter():
 def test_title_relevance():
     bl = Blocklist([])
     for title in ("Software Engineer : AI", "AI/ML Engineer", "Data Scientist", "LLMOps Engineer",
-                  "Django Developer", "React Native Developer", "Full Stack Developer", "Front End Engineer"):
+                  "Django Developer", "React Native Developer", "Full Stack Developer", "Front End Engineer",
+                  "Software Development Engineer", "Software Engineer", "SDE 2"):
         assert prefilter(_p(title=title), bl, SETTINGS, 1.5)[0] == "new", title
     for title in ("Sales Executive", "Counsellor", "Instrumentation Engineer", "Business Development Executive",
-                  "Distinguished Engineer", "PHP Laravel Developer"):
+                  "Distinguished Engineer", "PHP Laravel Developer", "Site Reliability Engineer"):
         assert prefilter(_p(title=title), bl, SETTINGS, 1.5) == ("skipped", "title not related to your tracks"), title
     assert prefilter(_p(title="Counsellor"), bl, {**SETTINGS, "search": {**SETTINGS["search"],
                      "require_relevant_title": False}}, 1.5)[0] == "new"
