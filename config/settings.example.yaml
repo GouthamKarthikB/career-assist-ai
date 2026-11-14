@@ -23,7 +23,7 @@ discovery:
 
 scoring:
   delay_seconds: 7            # pause between Gemini calls (free-tier rate limits)
-  max_per_run: 40             # listings scored per autopilot run
+  max_per_run: 25             # listings scored per run (Gemini free tier: ~20 requests/day per model)
 
 apply:
   auto_approve_min_score: 75  # autopilot approves shortlisted jobs at or above this score

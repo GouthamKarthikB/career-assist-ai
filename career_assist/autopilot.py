@@ -206,7 +206,7 @@ def run_autopilot(tracker: Tracker, profile: dict, settings: dict, log=print, sk
             sections["discovery"] = {"error": f"{type(e).__name__}: {e}"}
             log(traceback.format_exc())
     try:
-        limit = int((settings.get("scoring") or {}).get("max_per_run", 40))
+        limit = int((settings.get("scoring") or {}).get("max_per_run", 25))
         sections["scoring"] = score_pending(tracker, profile, settings, limit=limit, log=log)
     except (Exception, SystemExit) as e:
         sections["scoring"] = {"error": str(e)}
