@@ -4,7 +4,7 @@ An AI-powered career assistant that analyses job descriptions (JDs) against a ca
 profile, computes an **explainable match score**, and generates **tailored, ATS-friendly resumes**,
 without fabricating experience.
 
-Built with Python, the Google Gemini API, Pydantic structured outputs, Jinja2 and Playwright (PDF rendering).
+Built with Python, the Google Gemini API, Pydantic structured outputs, Jinja2, Playwright, BeautifulSoup and SQLite.
 
 ## Key ideas
 
@@ -15,6 +15,9 @@ Built with Python, the Google Gemini API, Pydantic structured outputs, Jinja2 an
 - **Explainable scoring.** Score = 70% required-skill coverage + 15% nice-to-have coverage
   + 15% experience fit. It is deterministic and computed from the LLM's skill extraction.
 - **Filters.** Minimum salary and a company exclusion list.
+- **Listing discovery + tracker.** Public listings are collected from LinkedIn and Naukri, cheaply
+  pre-filtered (exclusion list, title keywords, disclosed salary, experience range), de-duplicated across
+  sources and stored in SQLite, then scored. Requests are rate-limited and searches rotate across runs.
 
 ## Setup
 
@@ -44,10 +47,31 @@ python -m career_assist check-company "Name"      # exclusion-list check
 python -m pytest                                  # offline tests
 ```
 
+### Listing discovery and tracker
+
+```bash
+python -m career_assist login                     # one-time: log in manually in the Chrome window
+python -m career_assist discover                  # search, pre-filter, store, fetch descriptions
+python -m career_assist discover --source linkedin --max-queries 3
+python -m career_assist score --limit 20          # Gemini analysis + match score -> shortlisted/skipped
+python -m career_assist jobs --status shortlisted # review queue (highest score first)
+python -m career_assist show 42 --full            # one listing with its analysis and description
+python -m career_assist set-status 42 approved    # refused for companies on the exclusion list
+python -m career_assist stats
+```
+
+- LinkedIn listings are read from the public (logged-out) job pages, so the logged-in account is not used.
+- Naukri is read through a persistent Chrome profile (`browser_profile/`, git-ignored) that you log in to once.
+  Keep the window visible; if Naukri shows a challenge, solve it in that window.
+- The tracker lives in `private/tracker.db`. Status flow:
+  `new -> shortlisted | skipped | blocked | duplicate -> approved -> applied -> interviewing | offer | rejected`.
+- Tunables (searches per run, delays, posted-within days, title exclusions) are under `discovery:` and
+  `search:` in the settings file.
+
 ## Roadmap
 
 - [x] Phase 1: JD analysis, match scoring, grounded resume tailoring, PDF export
-- [ ] Phase 2: listing discovery and application tracker (SQLite)
+- [x] Phase 2: listing discovery (LinkedIn, Naukri) and tracker (SQLite)
 - [ ] Phase 3: review dashboard (Streamlit)
 - [ ] Phase 4: assisted application workflow
 - [ ] Phase 5: outreach message drafting

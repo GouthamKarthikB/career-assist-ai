@@ -7,6 +7,20 @@ search:
     backend: [Python Developer, Django Developer, Java Backend Developer, Spring Boot Developer]
   locations: [Bangalore, Remote]
   min_match_score: 70
+  max_experience_gap: 1.5     # skip postings needing more than (your years + this)
+  title_exclude: [lead, principal, architect, manager, director, head, staff, intern, internship, trainee, vp]
+
+discovery:
+  sources: [linkedin, naukri]
+  posted_within_days: 3
+  pages_per_query: 1
+  max_queries_per_run: 12     # per source; searches rotate so every query gets its turn
+  max_details_per_run: 60     # full-description fetches per source per run
+  delay_seconds: [4, 9]       # random pause between requests
+  linkedin_experience_levels: [2, 3]   # 2=Entry, 3=Associate, 4=Mid-Senior
+
+scoring:
+  delay_seconds: 7            # pause between Gemini calls (free-tier rate limits)
 
 salary:
   min_lpa: 15                 # skip jobs whose disclosed max salary is below this
