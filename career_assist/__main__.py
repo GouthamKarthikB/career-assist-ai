@@ -13,6 +13,10 @@
   set-status <id> <status>  move a job through the pipeline (e.g. approved, applied, rejected)
   stats                     counts per status + today's activity
   dashboard                 open the review dashboard in your browser (Streamlit)
+
+  apply                     apply to approved jobs now (respects the daily cap; --submit / --dry-run)
+  autopilot                 full unattended run: discover, score, auto-approve, tailor, apply, report
+  schedule install|remove|status   run the autopilot daily via Windows Task Scheduler
 """
 from __future__ import annotations
 
@@ -178,6 +182,42 @@ def cmd_dashboard(args) -> None:
     raise SystemExit(subprocess.call(cmd))
 
 
+def cmd_apply(args) -> None:
+    from .autopilot import auto_approve, run_apply
+
+    settings = load_settings()
+    t = _tracker()
+    if args.auto_approve:
+        auto_approve(t, settings)
+    submit = True if args.submit else False if args.dry_run else None
+    res = run_apply(t, load_profile(), settings, submit=submit, limit=args.limit)
+    print(f"\nApply ({res['mode']}): attempted={res['attempted']}, applied={len(res['applied'])}, "
+          f"dry-run={len(res['dry_run'])}, needs review={len(res['needs_review'])}, errors={len(res['errors'])}")
+    if res["stopped"]:
+        print(f"STOPPED: {res['stopped']}")
+
+
+def cmd_autopilot(args) -> None:
+    from .autopilot import run_autopilot
+
+    report = run_autopilot(_tracker(), load_profile(), load_settings(), skip_discovery=args.skip_discovery)
+    print(f"\nReport: {report}")
+
+
+def cmd_schedule(args) -> None:
+    from . import schedule
+
+    if args.action == "install":
+        nxt = schedule.install(args.at)
+        print(f"Scheduled '{schedule.TASK_NAME}' daily at {', '.join(args.at)}. Next run: {nxt}")
+        print(f"Logs: {schedule.LOG_DIR / 'autopilot.log'}   Reports: output/reports/")
+    elif args.action == "remove":
+        schedule.remove()
+        print("Scheduled task removed.")
+    else:
+        print(schedule.status())
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="career_assist", description="AI resume-JD matching assistant")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -229,6 +269,20 @@ def main() -> None:
     db.add_argument("--port", type=int, default=8501)
     db.add_argument("--no-browser", action="store_true", help="don't open a browser tab")
     db.set_defaults(func=cmd_dashboard)
+    ap = sub.add_parser("apply", help="apply to approved jobs now")
+    mode = ap.add_mutually_exclusive_group()
+    mode.add_argument("--submit", action="store_true", help="really submit (overrides apply.auto_submit)")
+    mode.add_argument("--dry-run", action="store_true", help="fill forms but don't submit")
+    ap.add_argument("--limit", type=int, help="max applications this run")
+    ap.add_argument("--auto-approve", action="store_true", help="first approve shortlisted jobs above the score bar")
+    ap.set_defaults(func=cmd_apply)
+    au = sub.add_parser("autopilot", help="full unattended run with a report")
+    au.add_argument("--skip-discovery", action="store_true")
+    au.set_defaults(func=cmd_autopilot)
+    sc2 = sub.add_parser("schedule", help="daily Windows scheduled task for the autopilot")
+    sc2.add_argument("action", choices=["install", "remove", "status"])
+    sc2.add_argument("--at", nargs="+", default=["10:30"], help="time(s) of day, e.g. --at 10:30 18:00")
+    sc2.set_defaults(func=cmd_schedule)
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(errors="replace")
     args = parser.parse_args()

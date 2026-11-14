@@ -18,9 +18,10 @@ DEFAULT_DB = PRIVATE / "tracker.db"
 # skipped      filtered out (pre-filter or score/salary), reason in status_reason
 # blocked      blocklisted company - never apply / contact
 # duplicate    same company + title already tracked from another source
-# approved     you approved it - ready for the assisted apply step
+# approved     approved (by you or the autopilot rule) - queued for applying
+# needs_review the bot couldn't finish the application truthfully - see status_reason
 # applied / interviewing / offer / rejected / withdrawn   - outcome tracking
-STATUSES = ("new", "shortlisted", "skipped", "blocked", "duplicate", "approved",
+STATUSES = ("new", "shortlisted", "skipped", "blocked", "duplicate", "approved", "needs_review",
             "applied", "interviewing", "offer", "rejected", "withdrawn")
 ACTION_STATUSES = {"approved", "applied"}
 
@@ -229,6 +230,13 @@ class Tracker:
         self.db.execute("UPDATE jobs SET resume_path=?, updated_at=? WHERE id=?", (path, _now(), job_id))
         self._event(job_id, "resume_tailored", path)
         self.db.commit()
+
+    def set_easy_apply(self, job_id: int, value: bool) -> None:
+        self.db.execute("UPDATE jobs SET easy_apply=?, updated_at=? WHERE id=?", (int(value), _now(), job_id))
+        self.db.commit()
+
+    def count_events(self, job_id: int, kind: str) -> int:
+        return self.db.execute("SELECT COUNT(*) FROM events WHERE job_id=? AND kind=?", (job_id, kind)).fetchone()[0]
 
     def recent_events(self, limit: int = 100) -> list[sqlite3.Row]:
         return self.db.execute(

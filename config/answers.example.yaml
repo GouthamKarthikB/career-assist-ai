@@ -1,0 +1,17 @@
+# Copy to private/answers.yaml (git-ignored). The apply bot answers form questions ONLY from your
+# profile, the `candidate:` settings and this file. Anything it can't answer truthfully is NOT guessed:
+# the job goes to "needs_review" and the question is saved to private/answers_pending.yaml.
+
+facts:
+  willing_to_relocate: true
+  willing_onsite: true          # office / hybrid
+  authorized_india: true
+  needs_sponsorship: false
+  currently_employed: true
+  # current_city: Bangalore     # defaults to contact.location in your profile
+
+# Extra question -> answer rules (regular expression on the question text, case-insensitive).
+# Add one whenever a question shows up in answers_pending.yaml.
+custom:
+  - {match: "night shift|rotational shift|shifts", answer: "Yes"}
+  - {match: "how did you hear", answer: "LinkedIn"}

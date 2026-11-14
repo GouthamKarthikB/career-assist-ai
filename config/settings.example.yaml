@@ -23,6 +23,15 @@ discovery:
 
 scoring:
   delay_seconds: 7            # pause between Gemini calls (free-tier rate limits)
+  max_per_run: 40             # listings scored per autopilot run
+
+apply:
+  auto_approve_min_score: 75  # autopilot approves shortlisted jobs at or above this score
+  auto_submit: false          # false = dry run (fill + screenshot, never submit). true = really apply
+  sources: [linkedin, naukri] # LinkedIn Easy Apply + Naukri apply; company-site jobs are left for you
+  delay_seconds: [60, 180]    # random pause between applications
+  tailor_resume: true         # upload a tailored resume on LinkedIn (Naukri uses your Naukri profile resume)
+  max_errors_in_row: 3        # stop the run if the site seems to have changed
 
 salary:
   min_lpa: 15                 # skip jobs whose disclosed max salary is below this

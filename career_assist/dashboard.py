@@ -20,9 +20,9 @@ from career_assist.blocklist import Blocklist
 from career_assist.config import load_profile, load_settings
 from career_assist.tracker import DEFAULT_DB, STATUSES, BlockedCompanyError, Tracker
 
-REVIEW_DEFAULT = ["shortlisted", "approved"]
+REVIEW_DEFAULT = ["shortlisted", "approved", "needs_review"]
 STATUS_ICON = {"new": "🆕", "shortlisted": "⭐", "skipped": "⏭️", "blocked": "⛔", "duplicate": "♊",
-               "approved": "✅", "applied": "📨", "interviewing": "🗣️", "offer": "🎉",
+               "approved": "✅", "needs_review": "🔎", "applied": "📨", "interviewing": "🗣️", "offer": "🎉",
                "rejected": "❌", "withdrawn": "↩️"}
 
 

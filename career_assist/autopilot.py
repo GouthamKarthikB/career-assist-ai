@@ -1,0 +1,252 @@
+"""Unattended end-to-end run:  discover -> score -> auto-approve -> tailor -> apply -> daily report.
+
+Safety rails (all configurable under `apply:` in settings):
+  * exclusion list checked again right before every application
+  * daily application cap (limits.applications_per_day), counted across runs
+  * random pause between applications (apply.delay_seconds)
+  * only truthful answers - unanswerable required questions => needs_review, never a guess
+  * stops everything on a security check / restriction page, stops a site on logout
+  * stops after N consecutive errors (likely a site change)
+  * apply.auto_submit: false => dry run (forms filled, screenshots taken, nothing submitted)
+"""
+from __future__ import annotations
+
+import json
+import random
+import time
+import traceback
+from datetime import date, datetime
+from pathlib import Path
+
+from .answers import AnswerBank, save_pending
+from .blocklist import Blocklist
+from .config import OUTPUT
+from .tracker import BlockedCompanyError, Tracker
+
+APPLY_DEFAULTS = {
+    "auto_approve_min_score": 75,
+    "auto_submit": False,
+    "sources": ["linkedin", "naukri"],
+    "delay_seconds": [60, 180],
+    "tailor_resume": True,
+    "max_errors_in_row": 3,
+}
+REPORTS = OUTPUT / "reports"
+
+
+def apply_settings(settings: dict) -> dict:
+    return {**APPLY_DEFAULTS, **(settings.get("apply") or {})}
+
+
+def auto_approve(tracker: Tracker, settings: dict, log=print) -> int:
+    cfg = apply_settings(settings)
+    blocklist = Blocklist.from_settings(settings)
+    n = 0
+    for row in tracker.jobs(status="shortlisted", min_score=int(cfg["auto_approve_min_score"]), limit=1000):
+        if row["salary_ok"] == 0:
+            continue
+        if hit := blocklist.match(row["company"]) or next(iter(blocklist.scan_text(row["description"])), None):
+            tracker.set_status(row["id"], "blocked", f"exclusion list '{hit}'")
+            continue
+        try:
+            tracker.set_status(row["id"], "approved", f"auto-approved (score {row['score']})")
+            n += 1
+        except BlockedCompanyError as e:
+            tracker.set_status(row["id"], "blocked", str(e))
+    if n:
+        log(f"auto-approved {n} jobs (score >= {cfg['auto_approve_min_score']})")
+    return n
+
+
+def apply_queue(tracker: Tracker, cfg: dict, limit: int):
+    rows = tracker.jobs(status="approved", limit=1000)
+    return [r for r in rows if r["source"] in cfg["sources"] and r["easy_apply"] != 0][:limit]
+
+
+def run_apply(tracker: Tracker, profile: dict, settings: dict, submit: bool | None = None,
+              limit: int | None = None, log=print, sleep=time.sleep, context=None,
+              appliers: dict | None = None) -> dict:
+    """Apply to approved jobs within today's remaining cap."""
+    cfg = apply_settings(settings)
+    submit = cfg["auto_submit"] if submit is None else submit
+    cap = int((settings.get("limits") or {}).get("applications_per_day", 20))
+    remaining = max(0, cap - tracker.count_today("status:applied"))
+    if limit is not None:
+        remaining = min(remaining, limit)
+    queue = apply_queue(tracker, cfg, remaining)
+    res = {"mode": "submit" if submit else "dry-run", "cap_left": remaining, "attempted": 0, "applied": [],
+           "dry_run": [], "needs_review": [], "external": 0, "closed": 0, "already": 0, "errors": [],
+           "stopped": ""}
+    if not queue:
+        log("nothing to apply to" if remaining else f"daily cap reached ({cap})")
+        return res
+
+    from .apply import AccountWarning, SessionExpired
+
+    blocklist = Blocklist.from_settings(settings)
+    bank = AnswerBank(profile, settings)
+    shots = OUTPUT / "apply_screens" / date.today().isoformat()
+    if appliers is None:
+        from .apply.linkedin import apply_linkedin
+        from .apply.naukri import apply_naukri
+        appliers = {"linkedin": apply_linkedin, "naukri": apply_naukri}
+
+    def _run(ctx):
+        page = ctx.pages[0] if ctx.pages else ctx.new_page()
+        dead_sources: set[str] = set()
+        errors_in_row = 0
+        for i, row in enumerate(queue):
+            if row["source"] in dead_sources:
+                continue
+            if hit := blocklist.match(row["company"]) or next(iter(blocklist.scan_text(row["description"])), None):
+                tracker.set_status(row["id"], "blocked", f"exclusion list '{hit}' (checked before applying)")
+                continue
+            if i:
+                sleep(random.uniform(*map(float, cfg["delay_seconds"])))
+            resume = _resume_for(tracker, row, profile, cfg, log)
+            label = f"#{row['id']} {row['title'][:40]} @ {row['company'][:25]} [{row['source']}]"
+            res["attempted"] += 1
+            try:
+                r = appliers[row["source"]](page, row, resume, bank, submit, shots)
+            except AccountWarning as e:
+                res["stopped"] = f"security check on {row['source']}: {e} - all automation stopped"
+                log(res["stopped"])
+                tracker.log_event(row["id"], "apply_stopped", str(e))
+                break
+            except SessionExpired as e:
+                dead_sources.add(row["source"])
+                res["errors"].append(f"{row['source']}: logged out - run `login` ({e})")
+                log(f"[{row['source']}] logged out - skipping it for this run")
+                continue
+            except Exception as e:
+                r = None
+                err = f"{type(e).__name__}: {str(e).splitlines()[0][:160]}"
+                tracker.log_event(row["id"], "apply_error", err)
+                res["errors"].append(f"{label}: {err}")
+                log(f"{label} -> error {err}")
+                if tracker.count_events(row["id"], "apply_error") >= 2:
+                    tracker.set_status(row["id"], "needs_review", f"apply failed twice: {err}")
+                errors_in_row += 1
+                if errors_in_row >= int(cfg["max_errors_in_row"]):
+                    res["stopped"] = f"{errors_in_row} errors in a row - stopped (site may have changed)"
+                    log(res["stopped"])
+                    break
+                continue
+            errors_in_row = 0 if r.outcome != "error" else errors_in_row + 1
+            _record(tracker, row, r, res, label, log)
+            if errors_in_row >= int(cfg["max_errors_in_row"]):
+                res["stopped"] = f"{errors_in_row} errors in a row - stopped (site may have changed)"
+                break
+
+    if context is not None:
+        _run(context)
+    else:
+        from .browser import browser_context
+        with browser_context() as ctx:
+            _run(ctx)
+    save_pending(sorted({q for item in res["needs_review"] for q in item["questions"]}), date.today().isoformat())
+    return res
+
+
+def _resume_for(tracker: Tracker, row, profile: dict, cfg: dict, log) -> str | None:
+    if row["resume_path"] and Path(row["resume_path"]).exists():
+        return row["resume_path"]
+    if not cfg["tailor_resume"] or row["source"] != "linkedin" or not row["analysis_json"]:
+        return None                                   # Naukri applies with your Naukri profile resume
+    from .matcher import JDAnalysis
+    from .tailor import write_tailored_resume
+    try:
+        pdf, audit = write_tailored_resume(profile, row["description"],
+                                           JDAnalysis.model_validate(json.loads(row["analysis_json"])),
+                                           {"job_id": row["id"], "score": row["score"], "url": row["url"]})
+    except Exception as e:
+        log(f"#{row['id']} resume tailoring failed ({e}) - using your LinkedIn default resume")
+        return None
+    tracker.set_resume(row["id"], str(pdf))
+    return str(pdf)
+
+
+def _record(tracker: Tracker, row, r, res: dict, label: str, log) -> None:
+    jid = row["id"]
+    tracker.log_event(jid, f"apply:{r.outcome}", f"{r.detail} {r.screenshot}".strip())
+    if r.outcome == "applied":
+        tracker.set_status(jid, "applied", r.detail)
+        res["applied"].append(label)
+    elif r.outcome == "dry_run":
+        res["dry_run"].append({"job": label, "screenshot": r.screenshot})
+    elif r.outcome == "needs_review":
+        tracker.set_status(jid, "needs_review", f"{r.detail}: {'; '.join(r.questions)[:300]}")
+        res["needs_review"].append({"job": label, "questions": r.questions, "screenshot": r.screenshot})
+    elif r.outcome == "already_applied":
+        tracker.set_status(jid, "applied", "already applied earlier")
+        res["already"] += 1
+    elif r.outcome == "external":
+        tracker.set_easy_apply(jid, False)
+        res["external"] += 1
+    elif r.outcome == "closed":
+        tracker.set_status(jid, "skipped", "posting closed")
+        res["closed"] += 1
+    else:
+        res["errors"].append(f"{label}: {r.detail}")
+    log(f"{label} -> {r.outcome} {r.detail}")
+
+
+def run_autopilot(tracker: Tracker, profile: dict, settings: dict, log=print, skip_discovery: bool = False) -> Path:
+    from .discover import run_discovery, score_pending
+
+    started = datetime.now()
+    sections: dict = {}
+    if not skip_discovery:
+        try:
+            sections["discovery"] = run_discovery(tracker, settings, profile, log=log)
+        except Exception as e:
+            sections["discovery"] = {"error": f"{type(e).__name__}: {e}"}
+            log(traceback.format_exc())
+    try:
+        limit = int((settings.get("scoring") or {}).get("max_per_run", 40))
+        sections["scoring"] = score_pending(tracker, profile, settings, limit=limit, log=log)
+    except (Exception, SystemExit) as e:
+        sections["scoring"] = {"error": str(e)}
+    sections["auto_approved"] = auto_approve(tracker, settings, log)
+    try:
+        sections["apply"] = run_apply(tracker, profile, settings, log=log)
+    except Exception as e:
+        sections["apply"] = {"error": f"{type(e).__name__}: {e}"}
+        log(traceback.format_exc())
+    return write_report(tracker, settings, sections, started)
+
+
+def write_report(tracker: Tracker, settings: dict, sections: dict, started: datetime) -> Path:
+    REPORTS.mkdir(parents=True, exist_ok=True)
+    path = REPORTS / f"{started:%Y-%m-%d_%H%M}.md"
+    a = sections.get("apply") or {}
+    cap = (settings.get("limits") or {}).get("applications_per_day", 20)
+    lines = [f"# Autopilot report - {started:%Y-%m-%d %H:%M}", "",
+             f"Mode: **{a.get('mode', '-')}** - applied today: {tracker.count_today('status:applied')}/{cap}", ""]
+    if a.get("stopped"):
+        lines += [f"> **STOPPED:** {a['stopped']}", ""]
+    for key in ("discovery", "scoring"):
+        if key in sections:
+            lines.append(f"- **{key}:** " + ", ".join(f"{k}={v}" for k, v in (sections[key] or {}).items()))
+    lines.append(f"- **auto-approved:** {sections.get('auto_approved', 0)}")
+    if "error" in a:
+        lines.append(f"- **apply error:** {a['error']}")
+    else:
+        lines.append(f"- **apply:** attempted={a.get('attempted', 0)}, applied={len(a.get('applied', []))}, "
+                     f"dry-run={len(a.get('dry_run', []))}, needs review={len(a.get('needs_review', []))}, "
+                     f"company-site={a.get('external', 0)}, closed={a.get('closed', 0)}, "
+                     f"already applied={a.get('already', 0)}")
+    if a.get("applied"):
+        lines += ["", "## Applied"] + [f"- {x}" for x in a["applied"]]
+    if a.get("dry_run"):
+        lines += ["", "## Dry run (filled, not submitted)"] + [f"- {x['job']} - {x['screenshot']}" for x in a["dry_run"]]
+    if a.get("needs_review"):
+        lines += ["", "## Needs review (add answers to private/answers.yaml)"]
+        for x in a["needs_review"]:
+            lines.append(f"- {x['job']}: {'; '.join(x['questions'])}")
+    if a.get("errors"):
+        lines += ["", "## Errors"] + [f"- {x}" for x in a["errors"]]
+    stats = tracker.stats()
+    lines += ["", "## Tracker", ", ".join(f"{k}={v}" for k, v in stats.items())]
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path

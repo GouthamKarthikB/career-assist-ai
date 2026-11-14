@@ -1,0 +1,272 @@
+"""Answer bank for application forms.
+
+Every answer comes from the master profile, the settings `candidate:` block, or private/answers.yaml.
+If a required question can't be answered from those facts, the bank returns None and the application
+is NOT submitted - the question is saved to private/answers_pending.yaml so you can add an answer once.
+"""
+from __future__ import annotations
+
+import math
+import re
+from dataclasses import dataclass, field
+
+import yaml
+
+from .config import PRIVATE, experience_years
+from .profile_text import profile_as_text
+
+ANSWERS_FILE = PRIVATE / "answers.yaml"
+PENDING_FILE = PRIVATE / "answers_pending.yaml"
+
+
+@dataclass
+class Question:
+    label: str
+    kind: str = "text"          # text | number | tel | email | url | textarea | select | radio | checkbox
+    options: list[str] = field(default_factory=list)
+    required: bool = False
+
+
+def load_answers() -> dict:
+    if ANSWERS_FILE.exists():
+        return yaml.safe_load(ANSWERS_FILE.read_text(encoding="utf-8")) or {}
+    return {}
+
+
+def _norm(s: str) -> str:
+    return re.sub(r"\s+", " ", (s or "").lower()).strip()
+
+
+def _num(x: float) -> str:
+    return f"{x:g}"
+
+
+def pick_option(answer: str | list[str], options: list[str]) -> str | None:
+    """Choose the option that matches an answer (or the first match from a preference list)."""
+    prefs = answer if isinstance(answer, list) else [answer]
+    opts = [(o, _norm(o)) for o in options if o and not re.match(r"^(select|choose)\b", _norm(o))]
+    for pref in prefs:
+        p = _norm(str(pref))
+        if not p:
+            continue
+        for o, n in opts:
+            if n == p:
+                return o
+        for o, n in opts:
+            if n.startswith(p) or re.search(rf"(?<![a-z0-9]){re.escape(p)}(?![a-z0-9])", n):
+                return o
+    return None
+
+
+class AnswerBank:
+    def __init__(self, profile: dict, settings: dict, answers: dict | None = None, use_llm: bool = True):
+        self.profile = profile
+        self.answers = answers if answers is not None else load_answers()
+        cand = settings.get("candidate") or {}
+        search = settings.get("search") or {}
+        contact = profile.get("contact") or {}
+        self.years = experience_years(profile)
+        self.facts = {
+            "current_ctc_lpa": cand.get("current_ctc_lpa"),
+            "expected_ctc_lpa": cand.get("expected_ctc_lpa"),
+            "notice_period": cand.get("notice_period", "Immediate"),
+            "notice_days": 0 if "immediate" in str(cand.get("notice_period", "immediate")).lower() else None,
+            "current_city": (contact.get("location") or "").split(",")[0].strip(),
+            "preferred_locations": search.get("locations") or [],
+            "willing_to_relocate": True,
+            "willing_onsite": True,
+            "authorized_india": True,
+            "needs_sponsorship": False,
+            "currently_employed": True,
+            **(self.answers.get("facts") or {}),
+        }
+        self.custom = self.answers.get("custom") or []
+        self.source_text = profile_as_text(profile)
+        self._skills_text = self.source_text.lower()
+        self.use_llm = use_llm
+        self.unanswered: list[str] = []
+
+    # ---- public --------------------------------------------------------------------------------
+    def answer(self, q: Question) -> str | None:
+        raw = self._custom(q)
+        if raw is None:
+            raw = self._rules(q)
+        if raw is None and self.use_llm:
+            raw = self._llm(q)
+        if raw is None:
+            if q.required:
+                self.unanswered.append(q.label)
+            return None
+        if q.options:
+            got = pick_option(raw, q.options)
+            if got is None and q.required:
+                self.unanswered.append(q.label)
+            return got
+        return str(raw[0] if isinstance(raw, list) else raw)
+
+    def has_skill(self, name: str) -> bool:
+        s = _norm(name).strip(" ?.:")
+        s = re.sub(r"\b(framework|language|programming|development|the)\b", "", s).strip()
+        variants = {s, s.replace(".js", ""), s.replace("js", "").strip(), s.replace(" ", "")}
+        return any(v and re.search(rf"(?<![a-z0-9]){re.escape(v)}(?![a-z0-9])", self._skills_text)
+                   for v in variants if len(v) >= 2)
+
+    # ---- sources -------------------------------------------------------------------------------
+    def _custom(self, q: Question):
+        for item in self.custom:
+            if re.search(item.get("match", "^$"), q.label, re.I):
+                return item.get("answer")
+        return None
+
+    def _money(self, lpa, q: Question):
+        if lpa in (None, ""):
+            return None
+        lpa = float(lpa)
+        label = _norm(q.label)
+        if re.search(r"lakh|lac|lpa|\bl\b", label) or q.options:
+            return _num(lpa)
+        if re.search(r"month", label):
+            return str(round(lpa * 100_000 / 12))
+        return str(round(lpa * 100_000))          # plain number fields expect rupees
+
+    def _years(self, q: Question, years: float) -> str:
+        return str(math.floor(years)) if q.kind == "number" else _num(years)
+
+    def _rules(self, q: Question):  # noqa: C901 - a flat list of rules is the clearest form here
+        L = _norm(q.label)
+        f = self.facts
+        contact = self.profile.get("contact") or {}
+        name = (self.profile.get("name") or "").split()
+        yes, no = ["Yes"], ["No"]
+
+        # identity / contact
+        if re.search(r"first name|given name", L):
+            return name[0] if name else None
+        if re.search(r"last name|surname|family name", L):
+            return " ".join(name[1:]) or None
+        if re.search(r"^(full )?name\b", L):
+            return self.profile.get("name")
+        if re.search(r"e-?mail", L):
+            return contact.get("email")
+        if re.search(r"country code|phone country", L):
+            return ["India (+91)", "+91", "India"]
+        if re.search(r"phone|mobile|contact number", L):
+            digits = re.sub(r"\D", "", str(contact.get("phone") or ""))
+            return digits[-10:] if len(digits) >= 10 else None
+        if re.search(r"linkedin", L) and not re.search(r"how did you", L):
+            return contact.get("linkedin") or None
+        if re.search(r"github", L):
+            return contact.get("github") or None
+        if re.search(r"portfolio|website|personal site", L):
+            return contact.get("github") or contact.get("linkedin") or None
+
+        # compensation & notice
+        if re.search(r"expected (ctc|salary|compensation|pay)|salary expectation|desired salary", L):
+            return self._money(f["expected_ctc_lpa"], q)
+        if re.search(r"(current|present|last drawn|existing) (annual )?(ctc|salary|compensation|fixed)", L) or L in ("ctc", "current ctc"):
+            return self._money(f["current_ctc_lpa"], q)
+        if re.search(r"notice period|how soon can you join|when can you (join|start)|earliest (start|joining)", L):
+            if q.kind == "number":
+                return None if f["notice_days"] is None else str(f["notice_days"])
+            return [f["notice_period"], "Immediate", "Immediately", "0", "15 days or less", "Less than 15",
+                    "15 days"]
+        if re.search(r"immediate(ly)? (joiner|join|start)|join immediately|start immediately", L):
+            return yes if f["notice_days"] == 0 else no
+
+        # experience
+        m = re.search(r"years?.{0,40}?(?:experience|exp|worked).{0,15}?\b(?:with|in|on|using|of)\s+(.+)$", L)
+        if m and not re.search(r"total|overall|professional|work experience\??$", m.group(1)):
+            skill = re.sub(r"\(.*?\)|\?|\.$", "", m.group(1)).strip()
+            return self._years(q, self.years if self.has_skill(skill) else 0)
+        if re.search(r"(total|overall|relevant|professional|work|years of) experience|how many years", L):
+            return self._years(q, self.years)
+        m = re.search(r"(?:experience|knowledge|hands-on|worked|familiar|proficien\w*|expertise)\s+(?:with|in|on|using)\s+(.+?)\??$", L)
+        if m and (q.kind in ("radio", "select", "checkbox") or q.options):
+            return yes if self.has_skill(m.group(1)) else no
+
+        # location / work mode
+        if re.search(r"\brelocat|\bcommut|\breside\b|\bbased in\b|\blocated in\b|\blive in\b|comfortable (working|to work) (from|in|at)", L):
+            prefs = [_norm(x) for x in f["preferred_locations"]] + [_norm(f["current_city"])]
+            cities = [c for c in prefs if c and c != "remote" and c in L]
+            if cities or "relocat" in L:
+                return yes if (cities or f["willing_to_relocate"]) else no
+            if re.search(r"current (city|location)|where are you (based|located)", L):
+                return f["current_city"] or None
+            return yes if f["willing_to_relocate"] else no
+        if re.search(r"current (city|location)|where are you (based|located)|^city\b|^location\b", L):
+            return f["current_city"] or None
+        if re.search(r"on-?site|work from office|wfo|hybrid|in-office|office \d+ days", L):
+            return yes if f["willing_onsite"] else no
+
+        # eligibility
+        if re.search(r"\bsponsor|\bvisa\b", L):
+            return yes if f["needs_sponsorship"] else no
+        if re.search(r"authori[sz]ed|legally (eligible|permitted|allowed)|right to work|work permit", L):
+            return yes if f["authorized_india"] else no
+        if re.search(r"\bbachelor|\bb\.?\s?e\b|\bb\.?\s?tech\b|\bundergraduate|\bgraduat", L):
+            return yes
+        if re.search(r"\bmaster|\bm\.?\s?tech\b|\bmba\b|\bph\.?\s?d\b|\bdoctorate", L):
+            return no
+        if re.search(r"currently (employed|working)", L):
+            return yes if f["currently_employed"] else no
+        if re.search(r"18 years|over 18|age of 18|at least 18", L):
+            return yes
+        if re.search(r"background (check|verification)|drug (test|screen)", L):
+            return yes
+        if re.search(r"english", L):
+            return ["Professional", "Fluent", "Full professional", "Advanced", "Yes"]
+        if re.search(r"gender|race|ethnic|disabilit|veteran|pronoun", L):
+            return ["Prefer not to say", "I don't wish to answer", "Decline", "Prefer not"]
+        if re.search(r"how did you (hear|find|learn)", L):
+            return ["LinkedIn", "Job board", "Naukri", "Online"]
+        return None
+
+    def _llm(self, q: Question):
+        """Last resort: ask Gemini, but only accept confident, profile-grounded answers."""
+        from pydantic import BaseModel, Field
+
+        from .llm import generate_structured
+        from .tailor import unsupported_terms
+
+        class FormAnswer(BaseModel):
+            answer: str = Field(description="The answer, or empty if the facts don't contain it")
+            confident: bool = Field(description="True only if the answer follows directly from the facts")
+
+        facts = yaml.safe_dump({k: v for k, v in self.facts.items() if v not in (None, "")}, sort_keys=False)
+        prompt = (f"CANDIDATE PROFILE:\n{self.source_text}\n\nFACTS:\n{facts}\n"
+                  f"TOTAL EXPERIENCE: {self.years:g} years\n\n"
+                  f"FORM QUESTION: {q.label}\nFIELD TYPE: {q.kind}\n"
+                  + (f"OPTIONS: {q.options}\n" if q.options else ""))
+        system = ("You fill a job application form for the candidate. Answer ONLY from the profile and facts. "
+                  "Never invent experience, skills, numbers, employers or personal details. If the facts do not "
+                  "answer the question, return an empty answer with confident=false. If options are given, the "
+                  "answer must be exactly one of them. For short free-text questions (e.g. 'why are you "
+                  "interested'), you may write 1-2 honest sentences using only the profile summary and skills.")
+        try:
+            res = generate_structured(prompt, FormAnswer, system=system, temperature=0)
+        except Exception:
+            return None
+        ans = (res.answer or "").strip()
+        if not res.confident or not ans or unsupported_terms(ans, self.source_text):
+            return None
+        return ans
+
+
+def save_pending(questions: list[str], job_label: str) -> None:
+    """Append unanswerable questions to private/answers_pending.yaml (deduplicated)."""
+    if not questions:
+        return
+    data = {}
+    if PENDING_FILE.exists():
+        data = yaml.safe_load(PENDING_FILE.read_text(encoding="utf-8")) or {}
+    items = data.setdefault("questions", [])
+    known = {i["question"] for i in items}
+    for q in questions:
+        if q not in known:
+            items.append({"question": q, "first_seen": job_label})
+            known.add(q)
+    PENDING_FILE.parent.mkdir(parents=True, exist_ok=True)
+    PENDING_FILE.write_text(
+        "# Questions the bot could not answer from your profile. Add an answer for each under `custom:`\n"
+        "# in private/answers.yaml, e.g.:  - {match: 'shift', answer: 'Yes'}\n"
+        + yaml.safe_dump(data, sort_keys=False, allow_unicode=True), encoding="utf-8")

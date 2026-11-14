@@ -82,11 +82,33 @@ python -m career_assist dashboard                 # opens http://localhost:8501
 - Score pending listings with Gemini from the sidebar; activity log of every status change.
 - Nothing is submitted from the dashboard - approval only queues a listing for the next step.
 
+### Automated applications and autopilot
+
+```bash
+copy confignswers.example.yaml privatenswers.yaml
+python -m career_assist apply --dry-run --limit 3     # fill forms + screenshots, submit nothing
+python -m career_assist apply --submit                # apply to approved jobs (daily cap applies)
+python -m career_assist autopilot                     # discover -> score -> auto-approve -> tailor -> apply -> report
+python -m career_assist schedule install --at 10:30   # run the autopilot daily (Windows Task Scheduler)
+python -m career_assist schedule status | remove
+```
+
+- **Auto-approval:** shortlisted listings scoring at least `apply.auto_approve_min_score` are approved.
+- **Truthful answers only:** form questions are answered from the profile, `candidate:` settings and
+  `private/answers.yaml`. A required question that can't be answered from those facts is never guessed;
+  the listing moves to `needs_review` and the question is saved to `private/answers_pending.yaml`.
+- **Generic form engine:** fields are discovered with their labels (inputs, selects, radio groups,
+  checkboxes, file uploads) and filled from the answer bank; the tailored resume is uploaded.
+- **Safety:** exclusion list re-checked before every application, daily cap, random pauses, stop on
+  security checks / logout / repeated errors, `apply.auto_submit: false` = dry run.
+- Every run writes a report to `output/reports/`; screenshots go to `output/apply_screens/`.
+
 ## Roadmap
 
 - [x] Phase 1: JD analysis, match scoring, grounded resume tailoring, PDF export
 - [x] Phase 2: listing discovery (LinkedIn, Naukri) and tracker (SQLite)
 - [x] Phase 3: review dashboard (Streamlit)
-- [ ] Phase 4: assisted application workflow
+- [x] Phase 4: automated applications (LinkedIn Easy Apply, Naukri) with autopilot
+- [ ] Phase 4b: company-site forms (Greenhouse, Lever, Workday, generic)
 - [ ] Phase 5: outreach message drafting
-- [ ] Phase 6: scheduling and analytics
+- [ ] Phase 6: analytics (daily scheduling is done)
