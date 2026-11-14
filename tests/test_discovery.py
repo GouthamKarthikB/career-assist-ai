@@ -95,7 +95,8 @@ def test_naukri_parsers():
     assert j.skills == ["Django", "AWS"]
     assert naukri.search_url("AI/ML Engineer", "Bangalore", 1, 1, 3).startswith(
         "https://www.naukri.com/ai-ml-engineer-jobs-in-bangalore-2?")
-    assert "wfhType=2" in naukri.search_url("x", "Remote")
+    remote = naukri.search_url("AI Engineer", "Remote")
+    assert remote.startswith("https://www.naukri.com/ai-engineer-jobs-in-remote?") and "l=remote" in remote
 
 
 def test_salary_and_experience_parsing():
@@ -109,7 +110,8 @@ def test_salary_and_experience_parsing():
 
 
 SETTINGS = {
-    "search": {"tracks": {"ai": ["AI Engineer"], "backend": ["Django Developer"]},
+    "search": {"tracks": {"ai": ["AI Engineer"], "backend": ["Django Developer"],
+                          "fullstack": ["React Developer"]},
                "locations": ["Bangalore", "Remote"], "max_experience_gap": 1.5},
     "salary": {"min_lpa": 15},
     "blocklist": {"companies": ["Globex Private Limited"]},
@@ -134,9 +136,21 @@ def test_prefilter():
     assert prefilter(_p(experience_text="3-5 Yrs"), bl, SETTINGS, 1.5)[0] == "new"
 
 
+def test_title_relevance():
+    bl = Blocklist([])
+    for title in ("Software Engineer : AI", "AI/ML Engineer", "Data Scientist", "LLMOps Engineer",
+                  "Django Developer", "React Native Developer", "Full Stack Developer", "Front End Engineer"):
+        assert prefilter(_p(title=title), bl, SETTINGS, 1.5)[0] == "new", title
+    for title in ("Sales Executive", "Counsellor", "Instrumentation Engineer", "Business Development Executive",
+                  "Distinguished Engineer", "PHP Laravel Developer"):
+        assert prefilter(_p(title=title), bl, SETTINGS, 1.5) == ("skipped", "title not related to your tracks"), title
+    assert prefilter(_p(title="Counsellor"), bl, {**SETTINGS, "search": {**SETTINGS["search"],
+                     "require_relevant_title": False}}, 1.5)[0] == "new"
+
+
 def test_build_queries():
     qs = build_queries(SETTINGS)
-    assert len(qs) == 4 and {q.location for q in qs} == {"Bangalore", "Remote"}
+    assert len(qs) == 6 and {q.location for q in qs} == {"Bangalore", "Remote"}
 
 
 def test_tracker_dedupe_and_status_guard():
@@ -177,9 +191,9 @@ def test_run_discovery_with_fake_source():
     src = FakeSource()
     totals = run_discovery(t, SETTINGS, PROFILE, max_queries=10, sleep=lambda s: None,
                            source_objects={"fake": src}, log=lambda *a: None)
-    assert totals["searched"] == 4 and totals["blocked"] == 4
+    assert totals["searched"] == 6 and totals["blocked"] == 6
     # Same title+company from two locations -> the second is a duplicate, no detail fetch.
-    assert totals["new"] == 2 and totals["duplicates"] == 2
-    assert src.detail_calls == 2
-    assert len(t.needing_score()) == 2
+    assert totals["new"] == 3 and totals["duplicates"] == 3
+    assert src.detail_calls == 3
+    assert len(t.needing_score()) == 3
     assert t.last_searched("fake", "AI Engineer", "Remote")

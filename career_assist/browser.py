@@ -5,6 +5,7 @@ You log in manually once (`python -m career_assist login`); cookies are kept in 
 """
 from __future__ import annotations
 
+import time
 from contextlib import contextmanager
 
 from .config import ROOT
@@ -36,11 +37,44 @@ def browser_context(headless: bool = False):
             ctx.close()
 
 
-def login(sites: list[str]) -> None:
+def login(sites: list[str], timeout_min: int = 15) -> None:
+    """Open the login pages and wait until every site is logged in (detected automatically)."""
     with browser_context() as ctx:
+        status = logged_in(ctx)
+        todo = [s for s in sites if not status.get(s)]
+        for s in sites:
+            if s not in todo:
+                print(f"[{s}] already logged in")
+        if not todo:
+            return
         page = ctx.pages[0] if ctx.pages else ctx.new_page()
-        for i, site in enumerate(sites):
+        for i, site in enumerate(todo):
             tab = page if i == 0 else ctx.new_page()
             tab.goto(LOGIN_PAGES[site], wait_until="domcontentloaded")
-        input(f"Log in to {', '.join(sites)} in the Chrome window, then press Enter here to save the session...")
+        print(f"Log in to {', '.join(todo)} in the Chrome window (OTP/captcha are fine). "
+              f"This finishes by itself once you're logged in (timeout {timeout_min} min).", flush=True)
+        deadline = time.time() + timeout_min * 60
+        while todo and time.time() < deadline:
+            time.sleep(3)
+            try:
+                status = logged_in(ctx)
+            except Exception:            # window closed by the user
+                break
+            for s in [s for s in todo if status.get(s)]:
+                print(f"[{s}] logged in ✓", flush=True)
+                todo.remove(s)
+        if todo:
+            print(f"Not logged in: {', '.join(todo)} - run login again.")
+            return
+        time.sleep(3)                    # let the sites finish writing cookies
     print("Session saved to browser_profile/.")
+
+
+def logged_in(ctx) -> dict[str, bool]:
+    """Detect a logged-in session from each site's auth cookie (or the post-login URL for Naukri)."""
+    names = {c["name"] for c in ctx.cookies()}
+    urls = [p.url for p in ctx.pages]
+    return {
+        "linkedin": "li_at" in names,
+        "naukri": "nauk_at" in names or any("naukri.com/mnjuser" in u for u in urls),
+    }

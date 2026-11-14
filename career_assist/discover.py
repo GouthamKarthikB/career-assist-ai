@@ -32,6 +32,41 @@ DEFAULT_TITLE_EXCLUDE = ["lead", "principal", "architect", "manager", "director"
                          "intern", "internship", "trainee", "vp"]
 
 
+# Words that say nothing about the kind of role - ignored when deciding if a title is relevant.
+_GENERIC_TITLE_WORDS = {"engineer", "engineers", "developer", "developers", "senior", "junior", "sr", "jr",
+                        "software", "app", "application", "and", "with", "the", "of", "i", "ii", "iii", "sde"}
+# Extra role words per track, on top of the words in your track titles.
+TRACK_EXTRA_WORDS = {
+    "ai": ["ai", "ml", "aiml", "artificial", "intelligence", "llm", "llms", "llmops", "mlops", "genai",
+           "nlp", "deep", "scientist", "vision", "rag"],
+    "fullstack": ["fullstack", "full", "stack", "frontend", "front", "react", "reactjs", "native", "mern",
+                  "javascript", "typescript", "nextjs"],
+    "backend": ["backend", "back", "python", "django", "java", "spring", "springboot", "fastapi", "flask"],
+}
+
+
+def _title_words(title: str) -> set[str]:
+    return set(re.findall(r"[a-z0-9+#]+", title.lower()))
+
+
+def relevance_words(settings: dict) -> set[str]:
+    """Role words from every track: a listing title must contain at least one of them."""
+    search = settings.get("search") or {}
+    words: set[str] = set(search.get("relevance_keywords") or [])
+    for track, titles in (search.get("tracks") or {}).items():
+        words.update(TRACK_EXTRA_WORDS.get(track, []))
+        for t in titles:
+            words.update(_title_words(t))
+    return {w.lower() for w in words} - _GENERIC_TITLE_WORDS
+
+
+def is_relevant_title(title: str, settings: dict) -> bool:
+    if not (settings.get("search") or {}).get("require_relevant_title", True):
+        return True
+    words = relevance_words(settings)
+    return not words or bool(_title_words(title) & words)
+
+
 def discovery_settings(settings: dict) -> dict:
     return {**DEFAULTS, **(settings.get("discovery") or {})}
 
@@ -60,6 +95,8 @@ def prefilter(p: JobPosting, blocklist: Blocklist, settings: dict, years: float)
     for word in search.get("title_exclude", DEFAULT_TITLE_EXCLUDE):
         if re.search(rf"(?<![a-z0-9]){re.escape(word.lower())}(?![a-z0-9])", title):
             return "skipped", f"title contains '{word}'"
+    if not is_relevant_title(p.title, settings):
+        return "skipped", "title not related to your tracks"
     floor = (settings.get("salary") or {}).get("min_lpa", 0)
     top = salary_max_lpa(p.salary_text)
     if top is not None and top < floor:
@@ -187,9 +224,15 @@ def score_pending(tracker: Tracker, profile: dict, settings: dict, limit: int = 
     rows = tracker.needing_score(limit)
     counts = {"shortlisted": 0, "skipped": 0, "blocked": 0, "failed": 0}
     failures_in_row = 0
-    for i, row in enumerate(rows):
-        if i:
+    first = True
+    for row in rows:
+        if not is_relevant_title(row["title"], settings):     # listings stored before this filter existed
+            tracker.set_status(row["id"], "skipped", "title not related to your tracks")
+            counts["skipped"] += 1
+            continue
+        if not first:
             sleep(delay)
+        first = False
         try:
             ev = evaluate(row["description"], profile, settings, company_hint=row["company"])
         except SystemExit:

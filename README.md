@@ -16,7 +16,7 @@ Built with Python, the Google Gemini API, Pydantic structured outputs, Jinja2, P
   + 15% experience fit. It is deterministic and computed from the LLM's skill extraction.
 - **Filters.** Minimum salary and a company exclusion list.
 - **Listing discovery + tracker.** Public listings are collected from LinkedIn and Naukri, cheaply
-  pre-filtered (exclusion list, title keywords, disclosed salary, experience range), de-duplicated across
+  pre-filtered (exclusion list, title relevance and exclusions, disclosed salary, experience range), de-duplicated across
   sources and stored in SQLite, then scored. Requests are rate-limited and searches rotate across runs.
 
 ## Setup
@@ -50,7 +50,7 @@ python -m pytest                                  # offline tests
 ### Listing discovery and tracker
 
 ```bash
-python -m career_assist login                     # one-time: log in manually in the Chrome window
+python -m career_assist login                     # one-time: log in in the Chrome window (auto-detected)
 python -m career_assist discover                  # search, pre-filter, store, fetch descriptions
 python -m career_assist discover --source linkedin --max-queries 3
 python -m career_assist score --limit 20          # Gemini analysis + match score -> shortlisted/skipped

@@ -8,6 +8,8 @@ search:
   locations: [Bangalore, Remote]
   min_match_score: 70
   max_experience_gap: 1.5     # skip postings needing more than (your years + this)
+  require_relevant_title: true   # title must contain a role word from your tracks (ai, react, django...)
+  relevance_keywords: []         # extra role words to accept, e.g. [kotlin, flutter]
   title_exclude: [lead, principal, architect, manager, director, head, staff, intern, internship, trainee, vp]
 
 discovery:

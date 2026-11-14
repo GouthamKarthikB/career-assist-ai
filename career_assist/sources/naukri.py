@@ -26,15 +26,12 @@ def _slug(s: str) -> str:
 
 def search_url(keywords: str, location: str, page: int = 0, experience: int | None = None,
                posted_days: int = 3) -> str:
-    remote = location.strip().lower() == "remote"
-    path = f"{_slug(keywords)}-jobs" + ("" if remote else f"-in-{_slug(location)}")
+    # "Remote" is treated as a normal Naukri location (its wfhType filter drops the keyword).
+    loc = location.strip().lower()
+    path = f"{_slug(keywords)}-jobs-in-{_slug(loc)}"
     if page > 0:
         path += f"-{page + 1}"
-    params: dict = {"k": keywords}
-    if remote:
-        params["wfhType"] = "2"
-    else:
-        params["l"] = location.lower()
+    params: dict = {"k": keywords, "l": loc}
     if experience is not None:
         params["experience"] = experience
     if posted_days:
