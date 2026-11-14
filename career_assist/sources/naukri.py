@@ -97,6 +97,17 @@ def parse_detail_json(data: dict, p: JobPosting) -> JobPosting:
     ks = d.get("keySkills") or {}
     skills = [s.get("label", "") for grp in ("preferred", "other") for s in ks.get(grp) or []]
     p.skills = [s for s in skills if s] or p.skills
+    extra = []
+    for key in ("jobHighlights", "highlights", "keyHighlights"):
+        for h in d.get(key) or []:
+            text = h if isinstance(h, str) else (h.get("label") or h.get("value") or h.get("text") or "")
+            if text.strip():
+                extra.append(f"- {html_to_text(text)}")
+    if extra:
+        p.description += "\n\nJob highlights:\n" + "\n".join(extra)
+    if p.skills:
+        p.description += "\n\nKey skills: " + ", ".join(p.skills)
+    p.description = p.description.strip()
     p.apply_url = d.get("applyRedirectUrl") or ""
     p.easy_apply = not p.apply_url
     if d.get("consultant"):

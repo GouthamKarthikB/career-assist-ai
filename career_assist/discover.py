@@ -29,7 +29,7 @@ DEFAULTS = {
     "linkedin_experience_levels": [2, 3],
 }
 DEFAULT_TITLE_EXCLUDE = ["lead", "principal", "architect", "manager", "director", "head", "staff",
-                         "intern", "internship", "trainee", "vp"]
+                         "intern", "internship", "trainee", "fresher", "freshers", "vp"]
 
 
 # Words that say nothing about the kind of role - ignored when deciding if a title is relevant.
@@ -69,6 +69,9 @@ def is_relevant_title(title: str, settings: dict) -> bool:
     if "sde" in tw or ("software" in tw and tw & {"engineer", "developer", "development", "engineering"}):
         return True
     return not words or bool(tw & words)
+
+
+MIN_DESCRIPTION_CHARS = 250   # below this a score would be a guess from the title
 
 
 def discovery_settings(settings: dict) -> dict:
@@ -232,6 +235,10 @@ def score_pending(tracker: Tracker, profile: dict, settings: dict, limit: int = 
     for row in rows:
         if not is_relevant_title(row["title"], settings):     # listings stored before this filter existed
             tracker.set_status(row["id"], "skipped", "title not related to your tracks")
+            counts["skipped"] += 1
+            continue
+        if len((row["description"] or "").strip()) < MIN_DESCRIPTION_CHARS:
+            tracker.set_status(row["id"], "needs_review", "description too short to score reliably - check manually")
             counts["skipped"] += 1
             continue
         if not first:

@@ -90,7 +90,7 @@ def test_naukri_parsers():
     assert (j.experience_text, j.salary_text, j.location) == ("1-4 Yrs", "12-20 Lacs PA", "Bengaluru")
     assert j.skills == ["Python", "Django", "REST"]
     naukri.parse_detail_json(NK_DETAIL, j)
-    assert j.description == "We need Django skills."
+    assert j.description == "We need Django skills.\n\nKey skills: Django, AWS"
     assert j.easy_apply is False and j.apply_url.endswith("/apply/1")
     assert j.skills == ["Django", "AWS"]
     assert naukri.search_url("AI/ML Engineer", "Bangalore", 1, 1, 3).startswith(
