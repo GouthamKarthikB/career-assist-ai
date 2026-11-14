@@ -58,4 +58,14 @@ def gemini_key() -> str:
 
 
 def gemini_model() -> str:
-    return os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip()
+    return os.getenv("GEMINI_MODEL", "gemini-3.8-flash").strip()
+
+
+def gemini_models() -> list[str]:
+    """Primary model followed by fallbacks used when it is overloaded or retired."""
+    fallbacks = os.getenv("GEMINI_FALLBACK_MODELS", "gemini-3.5-flash,gemini-3.5-flash-lite")
+    out: list[str] = []
+    for m in [gemini_model(), *fallbacks.split(",")]:
+        if (m := m.strip()) and m not in out:
+            out.append(m)
+    return out
