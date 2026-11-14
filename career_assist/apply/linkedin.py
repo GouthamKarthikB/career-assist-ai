@@ -18,6 +18,7 @@ _REVIEW = re.compile(r"^review\b", re.I)
 _SUBMIT = re.compile(r"^submit application\b", re.I)
 _FOLLOW = re.compile(r"follow\b", re.I)
 _SENT = re.compile(r"application (was )?sent|you applied|applied to", re.I)
+_DIALOG_TITLE = re.compile(r"apply to|easy apply|submit application|contact info", re.I)
 MAX_STEPS = 12
 
 
@@ -28,12 +29,32 @@ def _visible(loc) -> bool:
         return False
 
 
+_ERROR_LINE = re.compile(r"^(this field is required|invalid input|please (enter|select|make) .*|"
+                         r"enter a (valid|whole|decimal) .*|required)\.?$", re.I)
+
+
+def _blocking_questions(dialog_text: str) -> list[str]:
+    """Questions shown with a validation error: the nearest non-error line above each error message."""
+    lines = [ln.strip() for ln in dialog_text.splitlines() if ln.strip()]
+    out = []
+    for i, ln in enumerate(lines):
+        if _ERROR_LINE.match(ln):
+            prev = next((lines[j] for j in range(i - 1, -1, -1) if not _ERROR_LINE.match(lines[j])), "")
+            out.append(f"{prev[:120]} ({ln})")
+    return out
+
+
 def _discard(page) -> None:
+    """Close the Easy Apply dialog without saving a draft."""
     try:
         page.get_by_role("button", name=re.compile(r"^dismiss", re.I)).first.click(timeout=3000)
-        page.get_by_role("button", name=re.compile(r"^discard", re.I)).first.click(timeout=3000)
+    except Exception:
+        page.keyboard.press("Escape")
+    try:
+        page.get_by_role("button", name=re.compile(r"^discard", re.I)).first.click(timeout=4000)
     except Exception:
         pass
+    page.wait_for_timeout(1000)
 
 
 def apply_linkedin(page, job, resume_pdf: str | None, bank: AnswerBank, submit: bool,
@@ -55,13 +76,21 @@ def apply_linkedin(page, job, resume_pdf: str | None, bank: AnswerBank, submit: 
         return ApplyResult("error", "Easy Apply button not found", screenshot(page, shots, f"li_{job['id']}_nobutton"))
     easy.first.click()
     page.wait_for_timeout(2500)
-    dialog = page.locator("[role=dialog]").filter(has=page.get_by_role("button")).last
+    # The Easy Apply modal is a native <dialog> (older layouts: role=dialog) titled "Apply to <company>".
+    dialog = page.get_by_role("dialog").filter(has_text=_DIALOG_TITLE).filter(visible=True).last
+    if not _visible(dialog):
+        return ApplyResult("error", "Easy Apply dialog not found", screenshot(page, shots, f"li_{job['id']}_nodialog"))
 
     last_text = ""
     bank.unanswered = []
+    bank.flags = set()
     for step in range(MAX_STEPS):
         check_page_health(page)
         missing = fill_form(dialog, bank, resume_pdf, step, uncheck=_FOLLOW)
+        if "location_mismatch" in bank.flags:
+            shot = screenshot(page, shots, f"li_{job['id']}_location")
+            _discard(page)
+            return ApplyResult("skipped", "asks about a location outside your preferred cities", shot)
         if missing:
             shot = screenshot(page, shots, f"li_{job['id']}_needs_review")
             _discard(page)
@@ -99,14 +128,14 @@ def apply_linkedin(page, job, resume_pdf: str | None, bank: AnswerBank, submit: 
         page.wait_for_timeout(2000)
         wait(0)
 
-        errors = dialog.locator("[role=alert], .artdeco-inline-feedback--error")
-        err_text = " | ".join(t.strip() for t in errors.all_inner_texts() if t.strip())[:300]
-        text = dialog.inner_text(timeout=5000)[:2000]
+        text = dialog.inner_text(timeout=5000)[:4000]
+        err_text = " | ".join(_blocking_questions(text))[:300]
         if err_text or text == last_text:
             shot = screenshot(page, shots, f"li_{job['id']}_validation")
             _discard(page)
+            blocking = _blocking_questions(text)
             return ApplyResult("needs_review", f"form did not advance: {err_text or 'same step twice'}", shot,
-                               bank.unanswered or [err_text] if err_text else bank.unanswered)
+                               blocking or bank.unanswered)
         last_text = text
     _discard(page)
     return ApplyResult("needs_review", f"more than {MAX_STEPS} steps")

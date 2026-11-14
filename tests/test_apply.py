@@ -47,6 +47,29 @@ def test_answer_rules(bank):
     assert a("Are you okay with rotational shifts?", options=["Yes", "No"]) == "Yes"   # custom rule
     assert a("Have you completed your Bachelor's degree?", options=["Yes", "No"]) == "Yes"
     assert a("Describe your experience leading a 50-person team", required=True) is None
+    assert a("Please enter your Annual Current CTC in INR:*", kind="number") == "960000"
+    assert a("What type of Degree did you graduate from?*", options=["Select", "Diploma", "B.E / B.Tech", "M.Tech"]) == "B.E / B.Tech"
+    assert a("Have you worked with Globex in the past ?*", options=["Yes", "No"], kind="radio") == "No"
+    assert a("Have you worked with React in the past?", options=["Yes", "No"], kind="radio") == "Yes"
+    assert a("Have you worked for X before?", options=["Yes", "No"], kind="radio") == "Yes"       # own employer
+    assert a("Are you comfortable in travelling to Noida ?*", options=["Yes", "No"]) == "No"      # not your city
+    assert a("Are you willing to relocate to Bengaluru?", options=["Yes", "No"]) == "Yes"         # alias
+    assert a("Please select your citizenship status", options=["Citizen (India)", "Non-Citizen (India)"]) is None
+    bands = ["Select an option", "0 to 200000 INR", "5,00,000 to 8,00,000 INR", "8,00,000 to 11,00,000 INR",
+             "11,00,000 to 15,00,000 INR", "15,00,000 to 20,00,000 INR", "More than 20,00,000 INR"]
+    assert a("Please enter your Annual Current CTC in INR:*", options=bands) == "8,00,000 to 11,00,000 INR"
+    assert a("Please enter your Annual Expected CTC in INR:*", options=bands) == "15,00,000 to 20,00,000 INR"
+    assert a("Expected CTC", options=["Below 10 LPA", "10-15 LPA", "15-20 LPA", "20+ LPA"]) == "15-20 LPA"
+    assert a("Years of total experience", options=["0-1 years", "1-3 years", "3-5 years", "5+ years"]) == "1-3 years"
+    assert a("What type of Degree did you graduate from?*", options=["Select an option", "UG", "PG", "Diploma"]) == "UG"
+    assert a("If you are not an Immediate Joiner, What is your Notice Period (In days)?*") == "0"
+    assert a("How many years of experience do you have in AI/ML Engineer?", kind="number") == "0"   # not in PROFILE
+    assert a("How many years of experience do you have in Django Developer?", kind="number") == "1"
+    assert "location_mismatch" in bank.flags                                   # set by the Noida question
+    eeo = ("All applicants are invited to complete this section ... you consent to the information given below "
+           "to be used for monitoring the effectiveness of equal opportunities policies.*")
+    assert a(eeo, options=["Select an option", "Male", "Female", "I do not wish to answer"]) == "I do not wish to answer"
+    assert a("Have you completed BE/B.tech?*", options=["Yes", "No"]) == "Yes"
     assert a("What is your favourite colour?", required=True) is None
     assert "What is your favourite colour?" in bank.unanswered
 
@@ -60,7 +83,7 @@ def test_pick_option():
 FAKE_EASY_APPLY = """
 <html><body><main><h1>Python Developer</h1>
 <button id="ea" aria-label="Easy Apply to Python Developer">Easy Apply</button></main>
-<div role="dialog" id="dlg" style="display:none">
+<dialog id="dlg"><h2>Apply to Acme Labs</h2>
   <div class="step" id="s0">
     <label for="ph">Mobile phone number</label><input id="ph" required>
     <label for="em">Email address</label><input id="em" value="t@example.com">
@@ -70,9 +93,19 @@ FAKE_EASY_APPLY = """
     <label for="cv">Upload resume</label><input type="file" id="cv" accept=".pdf">
     <label for="yrs">How many years of experience do you have with Python?</label>
     <input id="yrs" type="number" required>
-    <fieldset><legend>Are you comfortable relocating to Pune?</legend>
-      <input type="radio" name="rel" id="r1" value="Yes" required><label for="r1">Yes</label>
-      <input type="radio" name="rel" id="r2" value="No"><label for="r2">No</label></fieldset>
+    <style>.sr{position:absolute;opacity:0;width:1px;height:1px;pointer-events:none}</style>
+    <fieldset><legend>Are you comfortable relocating to Pune?*</legend>
+      <input class="sr" type="radio" name="rel" id="r1" value="Yes"><label for="r1">Yes</label>
+      <input class="sr" type="radio" name="rel" id="r2" value="No"><label for="r2">No</label></fieldset>
+    <div><p>We must fill this position urgently. Can you start immediately?*</p>
+      <fieldset role="radiogroup">
+        <div><div><input id="i1" class="sr" aria-label="We must fill this position urgently. Can you start immediately?"
+              type="radio" name="imm"><label for="i1" style="display:inline-block;width:16px;height:16px;border:1px solid"></label></div>
+             <div><p>Yes</p></div></div>
+        <div><div><input id="i2" class="sr" aria-label="We must fill this position urgently. Can you start immediately?"
+              type="radio" name="imm"><label for="i2" style="display:inline-block;width:16px;height:16px;border:1px solid"></label></div>
+             <div><p>No</p></div></div>
+      </fieldset></div>
     <label for="np">Notice period</label>
     <select id="np" required><option value="">Select an option</option><option>Immediate</option><option>30 days</option></select>
     QUESTION_SLOT
@@ -82,18 +115,18 @@ FAKE_EASY_APPLY = """
     <input type="checkbox" id="fol" checked><label for="fol">Follow Acme Labs to stay up to date</label>
     <button onclick="submitApp()">Submit application</button>
   </div>
-  <button aria-label="Dismiss" onclick="document.getElementById('dlg').style.display='none'">x</button>
-</div>
+  <button aria-label="Dismiss" onclick="document.getElementById('dlg').close()">x</button>
+</dialog>
 <div id="sent" style="display:none">Your application was sent to Acme Labs</div>
 <script>
   window.submitted = null;
-  document.getElementById('ea').onclick = () => document.getElementById('dlg').style.display = 'block';
+  document.getElementById('ea').onclick = () => document.getElementById('dlg').showModal();
   function go(n){ document.querySelectorAll('.step').forEach((s,i)=> s.style.display = i===n ? 'block':'none'); }
-  function check(){ if (!document.getElementById('cv').files.length) return; go(2); }
+  function check(){ if (!document.getElementById('cv').files.length || !r1.checked || !i1.checked) return; go(2); }
   function submitApp(){
-    window.submitted = {phone: ph.value, yrs: yrs.value, rel: r1.checked, np: np.value,
+    window.submitted = {phone: ph.value, yrs: yrs.value, rel: r1.checked, imm: i1.checked, np: np.value,
                         follow: fol.checked, cv: cv.files[0] && cv.files[0].name};
-    document.getElementById('dlg').style.display='none'; document.getElementById('sent').style.display='block';
+    document.getElementById('dlg').close(); document.getElementById('sent').style.display='block';
   }
 </script></body></html>
 """
@@ -126,7 +159,7 @@ def test_easy_apply_submits(browser, bank, tmp_path):
     r = apply_linkedin(page, _job(), str(pdf), bank, submit=True, shots=tmp_path)
     assert r.outcome == "applied", r
     got = page.evaluate("window.submitted")
-    assert got == {"phone": "9876543210", "yrs": "1", "rel": True, "np": "Immediate",
+    assert got == {"phone": "9876543210", "yrs": "1", "rel": True, "imm": True, "np": "Immediate",
                    "follow": False, "cv": "Test_Resume.pdf"}
 
 
@@ -187,3 +220,9 @@ def test_run_apply_caps_blocklist_and_statuses(tmp_path, monkeypatch):
                      log=lambda *a: None)
     assert len(res2["applied"]) == 1 and res2["cap_left"] == 1     # Umbrella; then the cap of 2 is reached
     assert res["mode"] == "submit"
+
+
+def test_blocking_questions():
+    from career_assist.apply.linkedin import _blocking_questions
+    text = "Work authorization\nI declare the above is true.*\nConfirmed\nThis field is required\nNotice (days)*\nInvalid input\nNext"
+    assert _blocking_questions(text) == ["Confirmed (This field is required)", "Notice (days)* (Invalid input)"]

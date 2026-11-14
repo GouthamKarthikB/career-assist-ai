@@ -11,8 +11,9 @@ from pathlib import Path
 # already_applied  the site says you applied before
 # external         the posting only accepts applications on the company site
 # closed           no longer accepting applications
+# skipped          not worth submitting (e.g. requires a city outside your preferred locations)
 # error            something went wrong (retried on a later run)
-OUTCOMES = ("applied", "dry_run", "needs_review", "already_applied", "external", "closed", "error")
+OUTCOMES = ("applied", "dry_run", "needs_review", "already_applied", "external", "closed", "skipped", "error")
 
 
 @dataclass

@@ -33,12 +33,56 @@ def load_answers() -> dict:
     return {}
 
 
+CITIES = ["bangalore", "bengaluru", "hyderabad", "chennai", "pune", "mumbai", "navi mumbai", "delhi",
+           "new delhi", "noida", "greater noida", "gurgaon", "gurugram", "kolkata", "ahmedabad", "jaipur",
+           "kochi", "cochin", "coimbatore", "indore", "chandigarh", "mysore", "mysuru", "trivandrum",
+           "thiruvananthapuram", "bhubaneswar", "lucknow", "nagpur", "vadodara", "visakhapatnam", "mangalore"]
+_CITY_ALIASES = {"bengaluru": "bangalore", "gurugram": "gurgaon", "new delhi": "delhi", "cochin": "kochi",
+                 "mysuru": "mysore", "thiruvananthapuram": "trivandrum", "navi mumbai": "mumbai",
+                 "greater noida": "noida"}
+
+
+def _city(name: str) -> str:
+    n = re.sub(r"\s+", " ", (name or "").lower()).strip()
+    return _CITY_ALIASES.get(n, n)
+
+
 def _norm(s: str) -> str:
     return re.sub(r"\s+", " ", (s or "").lower()).strip()
 
 
 def _num(x: float) -> str:
     return f"{x:g}"
+
+
+def _option_range(text: str, money: bool) -> tuple[float, float] | None:
+    t = text.lower().replace(",", "")
+    nums = [float(n) for n in re.findall(r"\d+(?:\.\d+)?", t)]
+    if not nums:
+        return None
+    if money and re.search(r"lakh|lac|lpa|\bl\b|\dl\b", t) and max(nums) < 1000:
+        nums = [n * 100_000 for n in nums]
+    if money and re.search(r"\bcr|crore", t):
+        nums = [n * 10_000_000 for n in nums]
+    if re.search(r"above|more than|over|\+|or more|and above|greater", t):
+        return nums[0], float("inf")
+    if re.search(r"less than|below|under|up ?to|upto|<", t):
+        return 0.0, nums[0]
+    if len(nums) >= 2:
+        return nums[0], nums[1]
+    return nums[0], nums[0]
+
+
+def pick_range(options: list[str], value: float, money: bool = False) -> str | None:
+    """The option whose numeric range contains `value` ('8,00,000 to 11,00,000 INR', '1-3 years', '15+ LPA')."""
+    ranges = [(o, r) for o in options if (r := _option_range(o, money)) is not None]
+    for o, (lo, hi) in ranges:                  # half-open first, so 15 LPA picks "15 to 20", not "11 to 15"
+        if lo <= value < hi:
+            return o
+    for o, (lo, hi) in ranges:
+        if lo <= value <= hi:
+            return o
+    return None
 
 
 def pick_option(answer: str | list[str], options: list[str]) -> str | None:
@@ -78,6 +122,7 @@ class AnswerBank:
             "authorized_india": True,
             "needs_sponsorship": False,
             "currently_employed": True,
+            "citizenship": None,          # set in private/answers.yaml
             **(self.answers.get("facts") or {}),
         }
         self.custom = self.answers.get("custom") or []
@@ -85,6 +130,7 @@ class AnswerBank:
         self._skills_text = self.source_text.lower()
         self.use_llm = use_llm
         self.unanswered: list[str] = []
+        self.flags: set[str] = set()       # e.g. location_mismatch - the applier skips such jobs
 
     # ---- public --------------------------------------------------------------------------------
     def answer(self, q: Question) -> str | None:
@@ -123,13 +169,19 @@ class AnswerBank:
             return None
         lpa = float(lpa)
         label = _norm(q.label)
-        if re.search(r"lakh|lac|lpa|\bl\b", label) or q.options:
+        if q.options:                                  # salary bands: pick the band containing the figure
+            monthly = bool(re.search(r"month", label))
+            band = pick_range(q.options, lpa * 100_000 / (12 if monthly else 1), money=True)
+            return band or [_num(lpa)]
+        if re.search(r"lakh|lac|lpa|\bl\b", label):
             return _num(lpa)
         if re.search(r"month", label):
             return str(round(lpa * 100_000 / 12))
         return str(round(lpa * 100_000))          # plain number fields expect rupees
 
-    def _years(self, q: Question, years: float) -> str:
+    def _years(self, q: Question, years: float):
+        if q.options:
+            return pick_range(q.options, years) or [str(math.floor(years)), _num(years)]
         return str(math.floor(years)) if q.kind == "number" else _num(years)
 
     def _rules(self, q: Question):  # noqa: C901 - a flat list of rules is the clearest form here
@@ -163,10 +215,10 @@ class AnswerBank:
         # compensation & notice
         if re.search(r"expected (ctc|salary|compensation|pay)|salary expectation|desired salary", L):
             return self._money(f["expected_ctc_lpa"], q)
-        if re.search(r"(current|present|last drawn|existing) (annual )?(ctc|salary|compensation|fixed)", L) or L in ("ctc", "current ctc"):
+        if re.search(r"\bctc\b|salary|compensation|\bpackage\b", L) and not re.search(r"expect|desired|hike", L):
             return self._money(f["current_ctc_lpa"], q)
         if re.search(r"notice period|how soon can you join|when can you (join|start)|earliest (start|joining)", L):
-            if q.kind == "number":
+            if q.kind == "number" or re.search(r"\bdays?\b|\bweeks?\b", L):
                 return None if f["notice_days"] is None else str(f["notice_days"])
             return [f["notice_period"], "Immediate", "Immediately", "0", "15 days or less", "Less than 15",
                     "15 days"]
@@ -176,20 +228,38 @@ class AnswerBank:
         # experience
         m = re.search(r"years?.{0,40}?(?:experience|exp|worked).{0,15}?\b(?:with|in|on|using|of)\s+(.+)$", L)
         if m and not re.search(r"total|overall|professional|work experience\??$", m.group(1)):
-            skill = re.sub(r"\(.*?\)|\?|\.$", "", m.group(1)).strip()
-            return self._years(q, self.years if self.has_skill(skill) else 0)
+            skill = re.sub(r"\(.*?\)|[?*]|\.$", "", m.group(1)).strip()
+            # "years in AI/ML Engineer" -> the skill is "AI/ML"; any part present in the profile counts
+            skill = re.sub(r"\b(engineer(ing)?|developer|development|role|position|domain|field)\b", "", skill).strip()
+            parts = [s.strip() for s in re.split(r"[/,&]| and | or ", skill) if s.strip()]
+            known = self.has_skill(skill) or any(self.has_skill(p) for p in parts)
+            return self._years(q, self.years if known else 0)
         if re.search(r"(total|overall|relevant|professional|work|years of) experience|how many years", L):
             return self._years(q, self.years)
-        m = re.search(r"(?:experience|knowledge|hands-on|worked|familiar|proficien\w*|expertise)\s+(?:with|in|on|using)\s+(.+?)\??$", L)
+        m = re.search(r"(?:experience|knowledge|hands-on|worked|employed|familiar|proficien\w*|expertise)\s+"
+                      r"(?:with|in|on|using|for|at)\s+(.+?)\??\*?$", L)
         if m and (q.kind in ("radio", "select", "checkbox") or q.options):
-            return yes if self.has_skill(m.group(1)) else no
+            thing = re.sub(r"\b(in the past|before|previously|earlier|so far|ever)\b|[?*]", "", m.group(1)).strip()
+            from .blocklist import normalize
+            key = normalize(thing)
+            employers = [normalize(e.get("company", "")) for e in self.profile.get("experience") or []]
+            if key and any(e == key or (min(len(e), len(key)) >= 3 and (e in key or key in e))
+                           for e in employers if e):
+                return yes
+            return yes if self.has_skill(thing) else no   # an unknown company or skill -> honestly "No"
 
         # location / work mode
-        if re.search(r"\brelocat|\bcommut|\breside\b|\bbased in\b|\blocated in\b|\blive in\b|comfortable (working|to work) (from|in|at)", L):
-            prefs = [_norm(x) for x in f["preferred_locations"]] + [_norm(f["current_city"])]
-            cities = [c for c in prefs if c and c != "remote" and c in L]
-            if cities or "relocat" in L:
-                return yes if (cities or f["willing_to_relocate"]) else no
+        if re.search(r"\brelocat|\bcommut|\btravel|\breside\b|\bbased in\b|\blocated in\b|\blive in\b|"
+                     r"comfortable (working|to work) (from|in|at)", L):
+            prefs = {_city(x) for x in f["preferred_locations"]} | {_city(f["current_city"])}
+            named = {_city(c) for c in CITIES if re.search(rf"\b{c}\b", L)}
+            if named:                                  # a specific city: yes only if it's one of yours
+                if named & prefs:
+                    return yes
+                self.flags.add("location_mismatch")    # honest "No" would just waste the application
+                return no
+            if "relocat" in L:
+                return yes if f["willing_to_relocate"] else no
             if re.search(r"current (city|location)|where are you (based|located)", L):
                 return f["current_city"] or None
             return yes if f["willing_to_relocate"] else no
@@ -198,12 +268,29 @@ class AnswerBank:
         if re.search(r"on-?site|work from office|wfo|hybrid|in-office|office \d+ days", L):
             return yes if f["willing_onsite"] else no
 
+        # diversity / EEO sections (long consent paragraphs - checked before keyword rules below)
+        if re.search(r"equal (employment )?opportunit|diversity|\beeo\b|monitoring the effectiveness|"
+                     r"gender|race|ethnic|disabilit|veteran|pronoun", L):
+            return ["Prefer not to say", "I don't wish to answer", "I do not wish to answer", "I do not wish",
+                    "Decline", "Prefer not"]
+
         # eligibility
         if re.search(r"\bsponsor|\bvisa\b", L):
             return yes if f["needs_sponsorship"] else no
         if re.search(r"authori[sz]ed|legally (eligible|permitted|allowed)|right to work|work permit", L):
             return yes if f["authorized_india"] else no
-        if re.search(r"\bbachelor|\bb\.?\s?e\b|\bb\.?\s?tech\b|\bundergraduate|\bgraduat", L):
+        if re.search(r"citizen", L):
+            return f.get("citizenship")
+        if re.search(r"type of degree|which degree|highest (degree|qualification|education)|"
+                     r"education(al)? (level|qualification)|^qualification|^degree", L):
+            edu = (self.profile.get("education") or [{}])[0].get("degree", "")
+            if q.options or q.kind in ("radio", "select"):
+                return ["B.E", "BE", "Bachelor of Engineering", "B.Tech", "BTech", "Bachelor's", "Bachelor", "UG", "Under Graduate",
+                        "Engineering", "Graduate", "Undergraduate"]
+            return edu or None
+        # "BE"/"B.E." matched case-sensitively on the original text - lowercase "be" is just a verb
+        if re.search(r"\bbachelor|\bb\.?\s?tech\b|\bundergraduate|\bgraduat", L) or \
+           re.search(r"\bB\.?\s?E\b", q.label):
             return yes
         if re.search(r"\bmaster|\bm\.?\s?tech\b|\bmba\b|\bph\.?\s?d\b|\bdoctorate", L):
             return no
@@ -215,8 +302,6 @@ class AnswerBank:
             return yes
         if re.search(r"english", L):
             return ["Professional", "Fluent", "Full professional", "Advanced", "Yes"]
-        if re.search(r"gender|race|ethnic|disabilit|veteran|pronoun", L):
-            return ["Prefer not to say", "I don't wish to answer", "Decline", "Prefer not"]
         if re.search(r"how did you (hear|find|learn)", L):
             return ["LinkedIn", "Job board", "Naukri", "Online"]
         return None

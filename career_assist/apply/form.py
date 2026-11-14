@@ -31,6 +31,26 @@ _COLLECT_JS = r"""
     }
     return '';
   };
+  // Text of the nearest preceding sibling block (question shown as a <p> above a radio group).
+  const prevText = n => {
+    let p = n;
+    for (let i = 0; i < 3 && p && p !== root; i++, p = p.parentElement) {
+      for (let s = p.previousElementSibling; s; s = s.previousElementSibling) {
+        const t = txt(s.innerText); if (t) return t;
+      }
+    }
+    return '';
+  };
+  // Visible text of one option: its <label>, else the closest small text block around it.
+  const optText = r => {
+    const l = labelFor(r) || r.closest('label');
+    const t = l ? txt(l.innerText) : ''; if (t) return t;
+    let p = r.parentElement;
+    for (let i = 0; i < 4 && p; i++, p = p.parentElement) {
+      const tt = txt(p.innerText); if (tt && tt.length < 80) return tt;
+    }
+    return txt(r.value);
+  };
   const out = []; let idx = 0; const seen = new Set();
   for (const el of root.querySelectorAll('input, select, textarea')) {
     const type = el.tagName === 'SELECT' ? 'select' : el.tagName === 'TEXTAREA' ? 'textarea'
@@ -44,21 +64,34 @@ _COLLECT_JS = r"""
       if (seen.has(key)) continue; seen.add(key);
       const group = el.name ? [...root.querySelectorAll(`input[type=radio][name="${CSS.escape(el.name)}"]`)] : [el];
       if (!group.some(r => vis(r) || (labelFor(r) && vis(labelFor(r))))) continue;
-      const legend = fs ? txt((fs.querySelector('legend') || fs).innerText) : labelOf(el);
+      const lg = fs && fs.querySelector('legend');
+      const aria = txt(el.getAttribute('aria-label'));
+      const before = prevText(fs || el);
+      // question: <legend>, else the text block above the group, else the inputs' aria-label
+      let legend = lg ? txt(lg.innerText) : '';
+      if (!legend && before && (!aria || before.replace(/\*\s*$/, '').trim().startsWith(aria.slice(0, 25)))) legend = before;
+      if (!legend) legend = aria || (fs ? txt(fs.innerText) : labelOf(el));
       const id = prefix + (idx++); const options = [];
       group.forEach((r, j) => {
         r.setAttribute('data-ca', id + '-' + j);
         const l = labelFor(r) || r.closest('label');
-        options.push(txt(l ? l.innerText : r.value));
+        if (l) l.setAttribute('data-ca-label', id + '-' + j);
+        options.push(optText(r));
       });
-      out.push({id, type, label: legend, options,
-                required: required || group.some(r => r.required) || !!(fs && fs.querySelector('[aria-required="true"]')),
+      out.push({id, type, label: legend, options, checked: group.findIndex(r => r.checked),
+                required: required || group.some(r => r.required) || /\*\s*$/.test(legend)
+                          || !!(fs && fs.querySelector('[aria-required="true"]')),
                 value: group.some(r => r.checked) ? 'checked' : ''});
       continue;
     }
     if (type === 'checkbox' && !(vis(el) || (labelFor(el) && vis(labelFor(el))))) continue;
     const id = prefix + (idx++); el.setAttribute('data-ca', id);
-    const f = {id, type, label: labelOf(el), required, options: [],
+    const lab = labelFor(el) || el.closest('label'); if (lab) lab.setAttribute('data-ca-label', id);
+    const label = labelOf(el);
+    const above = prevText(el);
+    const starred = /\*\s*$/.test(label) ||
+      (/\*\s*$/.test(above) && label && above.replace(/\*\s*$/, '').trim().startsWith(label.slice(0, 25)));
+    const f = {id, type, label, required: required || starred, options: [],
                value: type === 'checkbox' ? (el.checked ? 'checked' : '') : (el.value || ''),
                combobox: el.getAttribute('role') === 'combobox' || !!el.getAttribute('aria-autocomplete')};
     if (type === 'select') {
@@ -82,9 +115,16 @@ def fill_form(container, bank: AnswerBank, resume_pdf: str | None = None, step: 
     """Fill every empty field in `container`. Returns the labels of required fields left unanswered."""
     if not hasattr(container, "element_handle"):      # a Page was passed
         container = container.locator("body")
-    fields = container.evaluate(_COLLECT_JS, f"ca{step}_")
     missing: list[str] = []
-    for f in fields:
+    handled: set = set()
+    # Re-read the form before every action: React forms re-render after each change, which drops
+    # the data-ca markers (and can reveal follow-up questions).
+    for rnd in range(120):
+        fields = container.evaluate(_COLLECT_JS, f"ca{step}_{rnd}_")
+        f = next((x for x in fields if _key(x) not in handled), None)
+        if f is None:
+            break
+        handled.add(_key(f))
         loc = container.locator(f'[data-ca="{f["id"]}"]')
         kind, label = f["type"], f["label"] or ""
         try:
@@ -94,9 +134,9 @@ def fill_form(container, bank: AnswerBank, resume_pdf: str | None = None, step: 
                 continue
             if kind == "checkbox":
                 if uncheck and uncheck.search(label) and f["value"]:
-                    loc.uncheck(force=True)
+                    _choose(container, f, False, f"ca{step}_{rnd}")
                 elif not f["value"] and (f["required"] or _CONSENT.search(label)) and not (uncheck and uncheck.search(label)):
-                    loc.check(force=True)
+                    _choose(container, f, True, f"ca{step}_{rnd}")
                 continue
             if f["value"]:
                 continue                          # pre-filled by the site (e.g. email, phone)
@@ -109,8 +149,7 @@ def fill_form(container, bank: AnswerBank, resume_pdf: str | None = None, step: 
             if kind == "select":
                 loc.select_option(label=ans)
             elif kind == "radio":
-                i = f["options"].index(ans)
-                container.locator(f'[data-ca="{f["id"]}-{i}"]').check(force=True)
+                _choose(container, f, f["options"].index(ans), f"ca{step}_{rnd}")
             else:
                 loc.fill(ans)
                 if f.get("combobox"):
@@ -121,6 +160,55 @@ def fill_form(container, bank: AnswerBank, resume_pdf: str | None = None, step: 
             if f["required"]:
                 missing.append(f"{label} (fill error: {str(e).splitlines()[0][:80]})")
     return missing
+
+
+def _key(f: dict) -> tuple:
+    return (f["type"], f["label"], tuple(f.get("options") or ()))
+
+
+def _state(field: dict, want) -> bool:
+    if field["type"] == "radio":
+        return field.get("checked", -1) == want
+    return bool(field["value"]) == want
+
+
+def _choose(container, field: dict, want, prefix: str) -> None:
+    """Select radio option `want` (index) or set a checkbox to `want` (bool), like a person would.
+
+    Clicks the visible label first (many sites hide the real <input>), then the input, then a forced
+    check. React-style forms replace the elements after each click (new ids, our markers gone), so
+    success is verified by re-reading the form and looking the question up again by its label.
+    """
+    def fresh(n: int) -> dict | None:
+        for f in container.evaluate(_COLLECT_JS, f"{prefix}_v{n}_"):
+            if f["type"] == field["type"] and f["label"] == field["label"]:
+                return f
+        return None
+
+    cur = field
+    for n, attempt in enumerate(("label", "input", "force")):
+        if n:
+            cur = fresh(n)
+            if cur is None:
+                raise RuntimeError("field disappeared")
+        if n and _state(cur, want):
+            return
+        ca = f'{cur["id"]}-{want}' if field["type"] == "radio" else cur["id"]
+        box = container.locator(f'[data-ca="{ca}"]')
+        label = container.locator(f'[data-ca-label="{ca}"]')
+        try:
+            if attempt == "label" and label.count() and label.first.is_visible():
+                label.first.click(timeout=3000)
+            elif attempt == "input" and box.is_visible():
+                box.click(timeout=3000)
+            elif attempt == "force":
+                box.check(force=True, timeout=3000) if want is not False else box.uncheck(force=True, timeout=3000)
+        except Exception:
+            pass
+        container.page.wait_for_timeout(500)
+    final = fresh(9)
+    if final is None or not _state(final, want):
+        raise RuntimeError("option did not stay selected")
 
 
 def _kind(t: str) -> str:

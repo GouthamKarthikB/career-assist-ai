@@ -23,6 +23,12 @@ class Evaluation:
         return {"APPLY": "shortlisted", "SKIP": "skipped", "BLOCKED": "blocked"}[self.verdict]
 
 
+def _mentions(text: str, company: str) -> bool:
+    from .blocklist import _squash, normalize
+    key = normalize(company)
+    return len(key) >= 3 and key in _squash(text)
+
+
 def evaluate(jd_text: str, profile: dict, settings: dict, company_hint: str = "") -> Evaluation:
     blocklist = Blocklist.from_settings(settings)
     if hit := blocklist.match(company_hint):
@@ -33,6 +39,10 @@ def evaluate(jd_text: str, profile: dict, settings: dict, company_hint: str = ""
     from .matcher import analyze_jd, compute_score, salary_check
 
     analysis = analyze_jd(jd_text, profile)
+    # The LLM sometimes copies the candidate's own employer from the profile into `company`.
+    # Trust the listing's company unless the LLM's company really appears in the job description.
+    if company_hint and not _mentions(jd_text, analysis.company):
+        analysis.company = company_hint
     if hit := blocklist.match(analysis.company):
         return Evaluation("BLOCKED", f"'{analysis.company}' matches blocklist entry '{hit}'", analysis)
 

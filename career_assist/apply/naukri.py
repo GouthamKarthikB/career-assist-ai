@@ -51,6 +51,7 @@ def apply_naukri(page, job, resume_pdf: str | None, bank: AnswerBank, submit: bo
     page.wait_for_timeout(4000)
 
     bank.unanswered = []
+    bank.flags = set()
     for i in range(MAX_QUESTIONS):
         check_page_health(page)
         if _SUCCESS.search(page.locator("body").inner_text()[:6000]):
@@ -62,6 +63,9 @@ def apply_naukri(page, job, resume_pdf: str | None, bank: AnswerBank, submit: bo
                 return ApplyResult("applied", "Naukri apply submitted")
             return ApplyResult("error", "no confirmation after Apply", screenshot(page, shots, f"nk_{job['id']}_unknown"))
         res = _answer_chat_question(page, drawer, bank)
+        if "location_mismatch" in bank.flags:
+            return ApplyResult("skipped", "asks about a location outside your preferred cities (answered honestly)",
+                               screenshot(page, shots, f"nk_{job['id']}_location"))
         if res is not None:
             return ApplyResult("needs_review", res, screenshot(page, shots, f"nk_{job['id']}_needs_review"),
                                bank.unanswered or [res])

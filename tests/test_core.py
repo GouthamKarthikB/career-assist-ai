@@ -89,3 +89,16 @@ def test_salary():
     assert salary_check(_analysis(salary_min_lpa=14, salary_max_lpa=20), 15)[0] is True
     assert salary_check(_analysis(), 15) == (True, "salary not disclosed")
     assert salary_check(_analysis(), 15, allow_undisclosed=False)[0] is False
+
+
+def test_evaluate_ignores_company_copied_from_profile(monkeypatch):
+    import career_assist.matcher as m
+    from career_assist.evaluate import evaluate
+
+    monkeypatch.setattr(m, "analyze_jd", lambda jd, profile: _analysis(company="Globex"))   # LLM confusion
+    settings = {"blocklist": {"companies": ["Globex"]}, "search": {"min_match_score": 0}}
+    profile = {**PROFILE, "experience": [{**PROFILE["experience"][0], "company": "Globex"}]}
+    ev = evaluate("Initech is hiring a Python developer to build REST APIs.", profile, settings, company_hint="Initech")
+    assert ev.verdict != "BLOCKED" and ev.analysis.company == "Initech"
+    ev = evaluate("Initech is hiring for its client Globex.", profile, settings, company_hint="Initech")
+    assert ev.verdict == "BLOCKED"                                   # real mention -> still blocked

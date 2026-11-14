@@ -186,6 +186,9 @@ def _record(tracker: Tracker, row, r, res: dict, label: str, log) -> None:
     elif r.outcome == "closed":
         tracker.set_status(jid, "skipped", "posting closed")
         res["closed"] += 1
+    elif r.outcome == "skipped":
+        tracker.set_status(jid, "skipped", r.detail)
+        res["closed"] += 1
     else:
         res["errors"].append(f"{label}: {r.detail}")
     log(f"{label} -> {r.outcome} {r.detail}")

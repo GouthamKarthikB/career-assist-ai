@@ -11,7 +11,7 @@ TRACKS = ("ai", "fullstack", "backend", "other")
 
 class JDAnalysis(BaseModel):
     job_title: str
-    company: str = Field(description="Hiring company. If posted by a recruiter for a client, the client company.")
+    company: str = Field(description="Hiring company named IN THE JOB DESCRIPTION (never the candidate's employer). If posted by a recruiter for a client, the client company.")
     location: str
     track: str = Field(description="One of: ai, fullstack, backend, other")
     min_years_experience: float = Field(description="Minimum years required; 0 if not stated")

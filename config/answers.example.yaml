@@ -8,6 +8,7 @@ facts:
   authorized_india: true
   needs_sponsorship: false
   currently_employed: true
+  # citizenship: ["Citizen (India)", "Indian"]   # preference list matched against the form's options
   # current_city: Bangalore     # defaults to contact.location in your profile
 
 # Extra question -> answer rules (regular expression on the question text, case-insensitive).
