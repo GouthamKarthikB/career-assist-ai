@@ -11,7 +11,7 @@ from pathlib import Path
 from ..answers import AnswerBank, Question
 from . import ApplyResult, check_page_health, screenshot
 
-_SUCCESS = re.compile(r"successfully applied|you have applied|applied successfully|application (has been )?sent", re.I)
+_SUCCESS = re.compile(r"successfully applied|you have applied|applied successfully|applied to\b|application (has been )?sent", re.I)
 MAX_QUESTIONS = 12
 
 
