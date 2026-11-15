@@ -17,7 +17,7 @@ _NEXT = re.compile(r"^(next|continue|continue to next step)\b", re.I)
 _REVIEW = re.compile(r"^review\b", re.I)
 _SUBMIT = re.compile(r"^submit application\b", re.I)
 _FOLLOW = re.compile(r"follow\b", re.I)
-_SENT = re.compile(r"application (was )?sent|you applied|applied to", re.I)
+_SENT = re.compile(r"application (was )?sent|application submitted|you applied|applied to", re.I)
 _DIALOG_TITLE = re.compile(r"apply to|easy apply|submit application|contact info", re.I)
 MAX_STEPS = 12
 

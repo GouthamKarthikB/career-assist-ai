@@ -92,6 +92,13 @@ def run_apply(tracker: Tracker, profile: dict, settings: dict, submit: bool | No
         from .apply.naukri import apply_naukri
         appliers = {"linkedin": apply_linkedin, "naukri": apply_naukri}
 
+    # Tailor resumes BEFORE opening the browser: PDF rendering starts its own Playwright, which
+    # can't run inside the already-running sync browser session.
+    resumes = {}
+    for row in queue:
+        if not blocklist.match(row["company"]):
+            resumes[row["id"]] = _resume_for(tracker, row, profile, cfg, log)
+
     def _run(ctx):
         page = ctx.pages[0] if ctx.pages else ctx.new_page()
         dead_sources: set[str] = set()
@@ -104,7 +111,7 @@ def run_apply(tracker: Tracker, profile: dict, settings: dict, submit: bool | No
                 continue
             if i:
                 sleep(random.uniform(*map(float, cfg["delay_seconds"])))
-            resume = _resume_for(tracker, row, profile, cfg, log)
+            resume = resumes.get(row["id"])
             label = f"#{row['id']} {row['title'][:40]} @ {row['company'][:25]} [{row['source']}]"
             res["attempted"] += 1
             try:
