@@ -27,7 +27,7 @@ def install(times: list[str]) -> str:
     RUNNER.write_text(
         "@echo off\r\n"
         f'cd /d "{ROOT}"\r\n'
-        f'"{sys.executable}" -m career_assist autopilot >> "{LOG_DIR / "autopilot.log"}" 2>&1\r\n',
+        f'"{sys.executable}" -u -m career_assist autopilot >> "{LOG_DIR / "autopilot.log"}" 2>&1\r\n',
         encoding="utf-8")
     triggers = ", ".join(f"(New-ScheduledTaskTrigger -Daily -At '{t}')" for t in times)
     script = (

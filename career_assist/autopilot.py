@@ -12,6 +12,7 @@ Safety rails (all configurable under `apply:` in settings):
 from __future__ import annotations
 
 import json
+import sys
 import random
 import time
 import traceback
@@ -194,10 +195,28 @@ def _record(tracker: Tracker, row, r, res: dict, label: str, log) -> None:
     log(f"{label} -> {r.outcome} {r.detail}")
 
 
+def _keep_awake(on: bool) -> None:
+    """Ask Windows not to sleep while a run is in progress (a sleeping laptop froze a run mid-way)."""
+    if sys.platform != "win32":
+        return
+    import ctypes
+    ES_CONTINUOUS, ES_SYSTEM_REQUIRED = 0x80000000, 0x00000001
+    ctypes.windll.kernel32.SetThreadExecutionState(ES_CONTINUOUS | (ES_SYSTEM_REQUIRED if on else 0))
+
+
 def run_autopilot(tracker: Tracker, profile: dict, settings: dict, log=print, skip_discovery: bool = False) -> Path:
+    _keep_awake(True)
+    try:
+        return _run_autopilot(tracker, profile, settings, log, skip_discovery)
+    finally:
+        _keep_awake(False)
+
+
+def _run_autopilot(tracker: Tracker, profile: dict, settings: dict, log, skip_discovery: bool) -> Path:
     from .discover import run_discovery, score_pending
 
     started = datetime.now()
+    log(f"autopilot started {started:%Y-%m-%d %H:%M}")
     sections: dict = {}
     if not skip_discovery:
         try:
