@@ -248,6 +248,13 @@ def _run_autopilot(tracker: Tracker, profile: dict, settings: dict, log, skip_di
     except Exception as e:
         sections["apply"] = {"error": f"{type(e).__name__}: {e}"}
         log(traceback.format_exc())
+    from .outreach import run_outreach, settings_of
+    if settings_of(settings)["enabled"]:
+        try:
+            sections["outreach"] = run_outreach(tracker, profile, settings, log=log)
+        except Exception as e:
+            sections["outreach"] = {"error": f"{type(e).__name__}: {e}"}
+            log(traceback.format_exc())
     return write_report(tracker, settings, sections, started)
 
 
@@ -260,7 +267,7 @@ def write_report(tracker: Tracker, settings: dict, sections: dict, started: date
              f"Mode: **{a.get('mode', '-')}** - applied today: {tracker.count_today('status:applied')}/{cap}", ""]
     if a.get("stopped"):
         lines += [f"> **STOPPED:** {a['stopped']}", ""]
-    for key in ("discovery", "scoring"):
+    for key in ("discovery", "scoring", "outreach"):
         if key in sections:
             lines.append(f"- **{key}:** " + ", ".join(f"{k}={v}" for k, v in (sections[key] or {}).items()))
     lines.append(f"- **auto-approved:** {sections.get('auto_approved', 0)}")

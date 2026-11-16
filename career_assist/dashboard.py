@@ -263,6 +263,30 @@ def _analytics(t: Tracker, settings: dict) -> None:
             st.dataframe(pd.DataFrame(qs), hide_index=True, use_container_width=True)
 
 
+def _outreach(t: Tracker) -> None:
+    from career_assist.outreach import ensure_schema
+
+    ensure_schema(t)
+    rows = t.db.execute("SELECT c.*, j.title, j.company FROM contacts c JOIN jobs j ON j.id = c.job_id "
+                        "ORDER BY c.id DESC LIMIT 200").fetchall()
+    if not rows:
+        st.info("No contacts yet. After applications, the autopilot finds a recruiter and an engineer at each "
+                "company and drafts a referral message here (`python -m career_assist outreach`).")
+        return
+    st.caption(f"Connection requests sent today: {t.count_today('outreach:request')}")
+    for c in rows:
+        with st.expander(f"{c['name']} - {c['company']} ({c['kind']}, {c['degree'] or '?'}) - {c['status']}"):
+            st.markdown(f"{c['headline']}  \n[Open profile]({c['profile_url']}) - for **{c['title']}**")
+            st.text_area("Connection note", c["note"], key=f"note-{c['id']}", height=70)
+            st.text_area("Message after they accept", c["message"], key=f"msg-{c['id']}", height=120)
+            if c["reason"]:
+                st.caption(c["reason"])
+            if c["status"] == "drafted" and st.button("Mark as sent manually", key=f"sent-{c['id']}"):
+                t.db.execute("UPDATE contacts SET status='requested', reason='sent manually' WHERE id=?", (c["id"],))
+                t.db.commit()
+                st.rerun()
+
+
 def _activity(t: Tracker) -> None:
     rows = t.recent_events(200)
     if not rows:
@@ -277,7 +301,7 @@ def main() -> None:
     t = open_tracker(settings)
     filters = _sidebar(t, settings)
 
-    review, analytics_tab, activity = st.tabs(["Review", "Analytics", "Activity"])
+    review, analytics_tab, outreach_tab, activity = st.tabs(["Review", "Analytics", "Outreach", "Activity"])
     with review:
         rows = t.jobs(limit=500, **filters)
         if not rows:
@@ -299,6 +323,8 @@ def main() -> None:
             _details(t, row, settings)
     with analytics_tab:
         _analytics(t, settings)
+    with outreach_tab:
+        _outreach(t)
     with activity:
         _activity(t)
 

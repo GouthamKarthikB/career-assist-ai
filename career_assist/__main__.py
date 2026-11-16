@@ -17,6 +17,7 @@
   apply                     apply to approved jobs now (respects the daily cap; --submit / --dry-run)
   autopilot                 full unattended run: discover, score, auto-approve, tailor, apply, report
   schedule install|remove|status   run the autopilot daily via Windows Task Scheduler
+  outreach                  find people at companies you applied to + draft referral messages
 """
 from __future__ import annotations
 
@@ -218,6 +219,16 @@ def cmd_schedule(args) -> None:
         print(schedule.status())
 
 
+def cmd_outreach(args) -> None:
+    from .outreach import run_outreach
+
+    settings = load_settings()
+    if args.send:
+        settings = {**settings, "outreach": {**(settings.get("outreach") or {}), "auto_send": True}}
+    res = run_outreach(_tracker(), load_profile(), settings)
+    print("Outreach: " + ", ".join(f"{k}={v}" for k, v in res.items()))
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="career_assist", description="AI resume-JD matching assistant")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -283,6 +294,9 @@ def main() -> None:
     sc2.add_argument("action", choices=["install", "remove", "status"])
     sc2.add_argument("--at", nargs="+", default=["10:30"], help="time(s) of day, e.g. --at 10:30 18:00")
     sc2.set_defaults(func=cmd_schedule)
+    ou = sub.add_parser("outreach", help="find contacts + draft referral messages for applied jobs")
+    ou.add_argument("--send", action="store_true", help="also send connection requests (daily cap applies)")
+    ou.set_defaults(func=cmd_outreach)
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(errors="replace")
     args = parser.parse_args()
