@@ -41,3 +41,9 @@ def test_dashboard_empty(tmp_path, monkeypatch):
     at = AppTest.from_file(APP, default_timeout=30).run()
     assert not at.exception
     assert any("No jobs match" in i.value for i in at.info)
+
+
+def test_analytics_tab_renders(db):
+    at = AppTest.from_file(APP, default_timeout=30).run()
+    assert not at.exception
+    assert any(m.label == "Discovered" for m in at.metric)

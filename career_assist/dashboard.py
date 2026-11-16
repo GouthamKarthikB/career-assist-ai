@@ -189,6 +189,80 @@ def _tailor(t: Tracker, row, analysis: dict) -> None:
     st.session_state[f"audit-{row['id']}"] = audit
 
 
+SERIES = "#2a78d6"   # single-series charts: categorical slot 1 (works on light and dark surfaces)
+
+
+def _bar(rows, x: str, y: str, x_title: str, y_title: str, horizontal: bool = False, height: int = 220):
+    import altair as alt
+
+    df = pd.DataFrame(rows, columns=[x, y])
+    enc_x = alt.X(f"{x}:N", sort=None, title=x_title, axis=alt.Axis(labelAngle=0 if horizontal else -40, grid=False))
+    enc_y = alt.Y(f"{y}:Q", title=y_title, axis=alt.Axis(tickMinStep=1, grid=True, gridOpacity=0.25))
+    if horizontal:
+        enc_x, enc_y = (alt.X(f"{y}:Q", title=y_title, axis=alt.Axis(tickMinStep=1, grid=True, gridOpacity=0.25)),
+                        alt.Y(f"{x}:N", sort=None, title=None, axis=alt.Axis(labelLimit=220, labelOverlap=False)))
+        height = 30 * len(df) + 40
+    mark = alt.Chart(df).mark_bar(color=SERIES, cornerRadiusEnd=4, size=14 if horizontal else alt.Undefined)
+    chart = mark.encode(x=enc_x, y=enc_y, tooltip=[alt.Tooltip(f"{x}:N", title=x_title or "stage"),
+                                                    alt.Tooltip(f"{y}:Q", title=y_title)])
+    return chart.properties(height=height).configure_view(strokeWidth=0)
+
+
+def _analytics(t: Tracker, settings: dict) -> None:
+    from career_assist import analytics as an
+    from career_assist.answers import PENDING_FILE
+
+    fun = an.funnel(t)
+    cols = st.columns(len(fun) + 1)
+    for c, (label, n) in zip(cols, fun):
+        c.metric(label.capitalize(), n)
+    cap = int((settings.get("limits") or {}).get("applications_per_day", 20))
+    cols[-1].metric("Applied today", f"{t.count_today('status:applied')} / {cap}")
+
+    left, right = st.columns(2)
+    with left:
+        st.markdown("**Applications per day** (last 30 days)")
+        per_day = [(d[5:], n) for d, n in an.applications_per_day(t, 30)]
+        st.altair_chart(_bar(per_day, "day", "applications", "", "applications"), use_container_width=True)
+    with right:
+        st.markdown("**How far listings get**")
+        st.altair_chart(_bar(fun, "stage", "listings", "", "listings", horizontal=True), use_container_width=True)
+
+    left, right = st.columns(2)
+    with left:
+        st.markdown("**Match score distribution** (scored listings)")
+        st.altair_chart(_bar(an.score_histogram(t), "score", "listings", "score", "listings"),
+                        use_container_width=True)
+    with right:
+        st.markdown("**Why listings were filtered out**")
+        reasons = [(r, n) for r, n in an.skip_reasons(t) if n]
+        st.altair_chart(_bar(reasons, "reason", "listings", "", "listings", horizontal=True),
+                        use_container_width=True)
+
+    st.markdown("**Applications**")
+    applied = an.applied_jobs(t)
+    if applied:
+        st.dataframe(pd.DataFrame(applied), hide_index=True, use_container_width=True,
+                     column_config={"url": st.column_config.LinkColumn("posting", display_text="open")})
+        st.caption(" · ".join(f"{b['source']} {b['route']}: {b['n']}" for b in an.applied_breakdown(t)))
+    else:
+        st.info("No applications yet.")
+
+    review = t.jobs(status="needs_review", limit=100)
+    if review:
+        st.markdown(f"**Needs your attention** ({len(review)}) - the bot stopped rather than guess")
+        st.dataframe(pd.DataFrame([{"id": r["id"], "title": r["title"], "company": r["company"],
+                                    "reason": r["status_reason"], "url": r["url"]} for r in review]),
+                     hide_index=True, use_container_width=True,
+                     column_config={"url": st.column_config.LinkColumn("posting", display_text="open")})
+    if PENDING_FILE.exists():
+        import yaml
+        qs = (yaml.safe_load(PENDING_FILE.read_text(encoding="utf-8")) or {}).get("questions") or []
+        if qs:
+            st.markdown(f"**Questions the bot couldn't answer** ({len(qs)}) - add answers in `private/answers.yaml`")
+            st.dataframe(pd.DataFrame(qs), hide_index=True, use_container_width=True)
+
+
 def _activity(t: Tracker) -> None:
     rows = t.recent_events(200)
     if not rows:
@@ -203,7 +277,7 @@ def main() -> None:
     t = open_tracker(settings)
     filters = _sidebar(t, settings)
 
-    review, activity = st.tabs(["Review", "Activity"])
+    review, analytics_tab, activity = st.tabs(["Review", "Analytics", "Activity"])
     with review:
         rows = t.jobs(limit=500, **filters)
         if not rows:
@@ -223,6 +297,8 @@ def main() -> None:
             row = rows[picked[0]] if picked and picked[0] < len(rows) else rows[0]
             st.divider()
             _details(t, row, settings)
+    with analytics_tab:
+        _analytics(t, settings)
     with activity:
         _activity(t)
 
