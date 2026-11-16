@@ -1,7 +1,9 @@
-"""Daily Windows Task Scheduler entry for the autopilot.
+"""Windows Task Scheduler entry for the autopilot.
 
-The task runs only while you are logged in to Windows (the browser needs your desktop session),
-wakes the laptop if it is asleep, and catches up after a missed run.
+Hourly checks between a start and end time (plus one at logon); each check runs the autopilot only
+when the last run started more than N hours ago. Exact-time triggers were missed whenever the laptop
+slept - this catches up within the hour. The task runs only while you are logged in to Windows (the
+browser needs your desktop session) and may wake the laptop.
 """
 from __future__ import annotations
 
@@ -13,6 +15,7 @@ from .config import PRIVATE, ROOT
 TASK_NAME = "CareerAssist Autopilot"
 RUNNER = PRIVATE / "run_autopilot.cmd"
 LOG_DIR = PRIVATE / "logs"
+CRLF = "\r\n"
 
 
 def _ps(script: str) -> subprocess.CompletedProcess:
@@ -20,23 +23,35 @@ def _ps(script: str) -> subprocess.CompletedProcess:
                           capture_output=True, text=True)
 
 
-def install(times: list[str]) -> str:
+def runner_script(every_hours: float) -> str:
+    log = LOG_DIR / "autopilot.log"
+    return CRLF.join([
+        "@echo off",
+        f'cd /d "{ROOT}"',
+        f'"{sys.executable}" -u -m career_assist autopilot --if-due {every_hours:g} >> "{log}" 2>&1',
+        "",
+    ])
+
+
+def install(start: str = "09:00", end: str = "22:00", every_hours: float = 6) -> str:
     if sys.platform != "win32":
         raise SystemExit("Scheduling is implemented for Windows Task Scheduler only.")
     LOG_DIR.mkdir(parents=True, exist_ok=True)
-    RUNNER.write_text(
-        "@echo off\r\n"
-        f'cd /d "{ROOT}"\r\n'
-        f'"{sys.executable}" -u -m career_assist autopilot >> "{LOG_DIR / "autopilot.log"}" 2>&1\r\n',
-        encoding="utf-8")
-    triggers = ", ".join(f"(New-ScheduledTaskTrigger -Daily -At '{t}')" for t in times)
+    RUNNER.write_text(runner_script(every_hours), encoding="utf-8")
+    sh, sm = (int(x) for x in start.split(":"))
+    eh, em = (int(x) for x in end.split(":"))
+    span_min = max(60, (eh * 60 + em) - (sh * 60 + sm))
     script = (
         f"$a = New-ScheduledTaskAction -Execute '{RUNNER}';"
-        f"$t = @({triggers});"
+        f"$tr = New-ScheduledTaskTrigger -Daily -At '{start}';"
+        f"$tr.Repetition = (New-ScheduledTaskTrigger -Once -At '{start}' -RepetitionInterval "
+        f"(New-TimeSpan -Hours 1) -RepetitionDuration (New-TimeSpan -Minutes {span_min})).Repetition;"
+        "$lg = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME;"
         "$s = New-ScheduledTaskSettingsSet -WakeToRun -StartWhenAvailable -AllowStartIfOnBatteries "
         "-DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Hours 3) -MultipleInstances IgnoreNew;"
         "$p = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interactive -RunLevel Limited;"
-        f"Register-ScheduledTask -TaskName '{TASK_NAME}' -Action $a -Trigger $t -Settings $s -Principal $p -Force | Out-Null;"
+        f"Register-ScheduledTask -TaskName '{TASK_NAME}' -Action $a -Trigger @($tr, $lg) -Settings $s "
+        "-Principal $p -Force | Out-Null;"
         f"(Get-ScheduledTask -TaskName '{TASK_NAME}' | Get-ScheduledTaskInfo).NextRunTime"
     )
     r = _ps(script)
@@ -53,5 +68,5 @@ def remove() -> None:
 
 def status() -> str:
     r = _ps(f"$i = Get-ScheduledTask -TaskName '{TASK_NAME}' -ErrorAction Stop | Get-ScheduledTaskInfo;"
-            "\"next run: $($i.NextRunTime)  last run: $($i.LastRunTime)  last result: $($i.LastTaskResult)\"")
+            "\"next check: $($i.NextRunTime)  last check: $($i.LastRunTime)  last result: $($i.LastTaskResult)\"")
     return r.stdout.strip() if r.returncode == 0 else "not scheduled"

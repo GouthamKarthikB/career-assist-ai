@@ -199,9 +199,18 @@ def cmd_apply(args) -> None:
 
 
 def cmd_autopilot(args) -> None:
+    from datetime import datetime, timedelta
+
     from .autopilot import run_autopilot
 
-    report = run_autopilot(_tracker(), load_profile(), load_settings(), skip_discovery=args.skip_discovery)
+    t = _tracker()
+    if args.if_due:
+        last = t.db.execute("SELECT MAX(at) FROM events WHERE kind = 'autopilot:start'").fetchone()[0]
+        if last and datetime.fromisoformat(last) > datetime.now() - timedelta(hours=args.if_due):
+            print(f"{datetime.now():%Y-%m-%d %H:%M} autopilot not due (last run {last})")
+            return
+    t.log_event(None, "autopilot:start")
+    report = run_autopilot(t, load_profile(), load_settings(), skip_discovery=args.skip_discovery)
     print(f"\nReport: {report}")
 
 
@@ -209,8 +218,9 @@ def cmd_schedule(args) -> None:
     from . import schedule
 
     if args.action == "install":
-        nxt = schedule.install(args.at)
-        print(f"Scheduled '{schedule.TASK_NAME}' daily at {', '.join(args.at)}. Next run: {nxt}")
+        nxt = schedule.install(args.start, args.end, args.every)
+        print(f"Scheduled '{schedule.TASK_NAME}': hourly checks {args.start}-{args.end}, runs when the last run "
+              f"was over {args.every:g} h ago. Next check: {nxt}")
         print(f"Logs: {schedule.LOG_DIR / 'autopilot.log'}   Reports: output/reports/")
     elif args.action == "remove":
         schedule.remove()
@@ -289,10 +299,14 @@ def main() -> None:
     ap.set_defaults(func=cmd_apply)
     au = sub.add_parser("autopilot", help="full unattended run with a report")
     au.add_argument("--skip-discovery", action="store_true")
+    au.add_argument("--if-due", type=float, metavar="HOURS",
+                    help="only run if the last run started more than HOURS ago (used by the hourly schedule)")
     au.set_defaults(func=cmd_autopilot)
     sc2 = sub.add_parser("schedule", help="daily Windows scheduled task for the autopilot")
     sc2.add_argument("action", choices=["install", "remove", "status"])
-    sc2.add_argument("--at", nargs="+", default=["10:30"], help="time(s) of day, e.g. --at 10:30 18:00")
+    sc2.add_argument("--start", default="09:00", help="first hourly check of the day")
+    sc2.add_argument("--end", default="22:00", help="last hourly check of the day")
+    sc2.add_argument("--every", type=float, default=6, help="minimum hours between runs")
     sc2.set_defaults(func=cmd_schedule)
     ou = sub.add_parser("outreach", help="find contacts + draft referral messages for applied jobs")
     ou.add_argument("--send", action="store_true", help="also send connection requests (daily cap applies)")

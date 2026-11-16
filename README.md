@@ -89,7 +89,7 @@ copy confignswers.example.yaml privatenswers.yaml
 python -m career_assist apply --dry-run --limit 3     # fill forms + screenshots, submit nothing
 python -m career_assist apply --submit                # apply to approved jobs (daily cap applies)
 python -m career_assist autopilot                     # discover -> score -> auto-approve -> tailor -> apply -> report
-python -m career_assist schedule install --at 10:30   # run the autopilot daily (Windows Task Scheduler)
+python -m career_assist schedule install             # hourly checks 09-22h, runs when the last run is 6+ h old
 python -m career_assist schedule status | remove
 ```
 

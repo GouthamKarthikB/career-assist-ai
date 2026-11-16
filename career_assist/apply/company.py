@@ -185,5 +185,5 @@ def apply_company(page, job, resume_pdf: str | None, bank: AnswerBank, submit: b
     if blocking:
         return ApplyResult("needs_review", f"{ats} form rejected some answers",
                            screenshot(page, shots, f"{tag}_validation"), blocking)
-    return ApplyResult("error", f"submitted on {ats} but no confirmation seen",
+    return ApplyResult("needs_review", f"clicked Submit on {ats} but saw no confirmation - check your email / the site (not retried, to avoid applying twice)",
                        screenshot(page, shots, f"{tag}_after_submit"))
