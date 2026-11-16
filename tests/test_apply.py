@@ -70,6 +70,11 @@ def test_answer_rules(bank):
            "to be used for monitoring the effectiveness of equal opportunities policies.*")
     assert a(eeo, options=["Select an option", "Male", "Female", "I do not wish to answer"]) == "I do not wish to answer"
     assert a("Have you completed BE/B.tech?*", options=["Yes", "No"]) == "Yes"
+    assert a("Enter your name") == "Test User"
+    assert a("Location (City)*") == "Bangalore, Karnataka"
+    assert a("Current location", options=["Bangalore, Tamil Nadu, India", "Bangalore, Karnataka, India"]) == "Bangalore, Karnataka, India"
+    assert a("Company name") is None
+    assert a("Postal Code *", required=True) is None                          # not in facts -> never invented
     assert a("What is your favourite colour?", required=True) is None
     assert "What is your favourite colour?" in bank.unanswered
 

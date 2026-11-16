@@ -150,16 +150,65 @@ def fill_form(container, bank: AnswerBank, resume_pdf: str | None = None, step: 
                 loc.select_option(label=ans)
             elif kind == "radio":
                 _choose(container, f, f["options"].index(ans), f"ca{step}_{rnd}")
+            elif f.get("combobox"):
+                _pick_suggestion(loc, ans)
             else:
                 loc.fill(ans)
-                if f.get("combobox"):
-                    loc.page.wait_for_timeout(1200)
-                    loc.press("ArrowDown")
-                    loc.press("Enter")
         except Exception as e:  # a single odd widget shouldn't crash the run
             if f["required"]:
                 missing.append(f"{label} (fill error: {str(e).splitlines()[0][:80]})")
     return missing
+
+
+def _pick_suggestion(loc, answer: str) -> None:
+    """Autocomplete fields: click the suggestion that matches the answer (not just the first one -
+    typing "India" must not pick "British Indian Ocean Territory")."""
+    from ..answers import pick_option
+
+    page = loc.page
+    sel = ('[role="option"], [id*="-option-"], [class*="select__option"], [class*="option" i][class*="menu" i], '
+           'li[class*="suggestion" i], [class*="autocomplete" i] li')
+
+    def options():
+        for _ in range(6):                       # suggestions may load from the server
+            page.wait_for_timeout(500)
+            ctrl = loc.get_attribute("aria-controls") or loc.get_attribute("aria-owns")
+            scope = page.locator(f'[id="{ctrl}"]').locator('[role="option"], li') if ctrl else page.locator(sel)
+            opts = []
+            for o in scope.all()[:400]:          # pages can hold hundreds of hidden options (country lists)
+                try:
+                    if o.is_visible() and o.inner_text().strip():
+                        opts.append(o)
+                except Exception:
+                    continue
+                if len(opts) >= 40:
+                    break
+            if opts:
+                return opts
+        return []
+
+    def type_(text: str) -> None:               # real key presses: many widgets ignore programmatic fill
+        loc.click()
+        loc.fill("")
+        loc.press_sequentially(text, delay=60)
+
+    type_(answer)
+    opts = options()
+    if not opts:                                 # long answer filtered everything out: retry with first word
+        type_(answer.split()[0].strip("(),"))
+        opts = options()
+    if not opts:
+        loc.fill("")                             # never fall back to "first suggestion" - it picked the wrong state
+        raise RuntimeError("no suggestions for autocomplete field")
+    texts = [o.inner_text().strip() for o in opts]
+    choice = pick_option([answer, answer.split()[0].strip("(),")], texts)
+    if choice is None:
+        if len(opts) == 1:
+            choice = texts[0]
+        else:
+            raise RuntimeError(f"no matching suggestion for '{answer}'")
+    opts[texts.index(choice)].click()
+    page.wait_for_timeout(500)
 
 
 def _key(f: dict) -> tuple:

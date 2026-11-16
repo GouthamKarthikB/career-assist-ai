@@ -47,10 +47,10 @@ def generate_structured(prompt: str, schema: type[T], system: str | None = None,
                 return schema.model_validate_json(resp.text or "")
             except errors.APIError as e:
                 last = e
-                daily_quota = e.code == 429 and "perday" in str(e).lower().replace(" ", "")
+                daily_quota = e.code == 429   # any rate limit: move on to the next model instead of waiting
                 if (e.code in _SKIP_MODEL or daily_quota) and model != models[-1]:
                     _down.add(model)   # don't keep waiting on it for the rest of this run
-                    why = "daily free quota used up" if daily_quota else f"unavailable ({e.code})"
+                    why = "rate-limited / quota used up" if daily_quota else f"unavailable ({e.code})"
                     print(f"[gemini] {model} {why}, trying {models[models.index(model) + 1]}")
                     break
                 if daily_quota:

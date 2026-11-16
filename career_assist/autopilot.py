@@ -30,6 +30,7 @@ APPLY_DEFAULTS = {
     "sources": ["linkedin", "naukri"],
     "delay_seconds": [60, 180],
     "tailor_resume": True,
+    "company_sites": True,          # also apply on company career sites (Greenhouse, Lever, ...)
     "max_errors_in_row": 3,
 }
 REPORTS = OUTPUT / "reports"
@@ -61,7 +62,9 @@ def auto_approve(tracker: Tracker, settings: dict, log=print) -> int:
 
 def apply_queue(tracker: Tracker, cfg: dict, limit: int):
     rows = tracker.jobs(status="approved", limit=1000)
-    return [r for r in rows if r["source"] in cfg["sources"] and r["easy_apply"] != 0][:limit]
+    ok = [r for r in rows if r["source"] in cfg["sources"] and (r["easy_apply"] != 0 or cfg["company_sites"])]
+    # in-platform applications first (most reliable), then company sites; best score first within each
+    return sorted(ok, key=lambda r: (r["easy_apply"] == 0, -(r["score"] or 0)))[:limit]
 
 
 def run_apply(tracker: Tracker, profile: dict, settings: dict, submit: bool | None = None,
@@ -90,7 +93,8 @@ def run_apply(tracker: Tracker, profile: dict, settings: dict, submit: bool | No
     if appliers is None:
         from .apply.linkedin import apply_linkedin
         from .apply.naukri import apply_naukri
-        appliers = {"linkedin": apply_linkedin, "naukri": apply_naukri}
+        from .apply.company import apply_company
+        appliers = {"linkedin": apply_linkedin, "naukri": apply_naukri, "company": apply_company}
 
     # Tailor resumes BEFORE opening the browser: PDF rendering starts its own Playwright, which
     # can't run inside the already-running sync browser session.
@@ -115,7 +119,8 @@ def run_apply(tracker: Tracker, profile: dict, settings: dict, submit: bool | No
             label = f"#{row['id']} {row['title'][:40]} @ {row['company'][:25]} [{row['source']}]"
             res["attempted"] += 1
             try:
-                r = appliers[row["source"]](page, row, resume, bank, submit, shots)
+                kind = "company" if row["easy_apply"] == 0 else row["source"]
+                r = appliers[kind](page, row, resume, bank, submit, shots)
             except AccountWarning as e:
                 res["stopped"] = f"security check on {row['source']}: {e} - all automation stopped"
                 log(res["stopped"])
@@ -159,7 +164,8 @@ def run_apply(tracker: Tracker, profile: dict, settings: dict, submit: bool | No
 def _resume_for(tracker: Tracker, row, profile: dict, cfg: dict, log) -> str | None:
     if row["resume_path"] and Path(row["resume_path"]).exists():
         return row["resume_path"]
-    if not cfg["tailor_resume"] or row["source"] != "linkedin" or not row["analysis_json"]:
+    naukri_native = row["source"] == "naukri" and row["easy_apply"] != 0
+    if not cfg["tailor_resume"] or naukri_native or not row["analysis_json"]:
         return None                                   # Naukri applies with your Naukri profile resume
     from .matcher import JDAnalysis
     from .tailor import write_tailored_resume

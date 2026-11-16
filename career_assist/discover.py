@@ -73,6 +73,18 @@ def is_relevant_title(title: str, settings: dict) -> bool:
 
 MIN_DESCRIPTION_CHARS = 250   # below this a score would be a guess from the title
 
+_FOREIGN_ONLY = re.compile(
+    r"united states (wage|salary|pay) range|(must|should) (be )?(reside|located|based|live) in the "
+    r"(u\.?s\.?a?|united states|uk|united kingdom|eu|europe|canada)|\bu\.?s\.? citizens?(hip)? (only|required)|"
+    r"(authorized|eligible) to work in the (u\.?s\.?a?|united states|uk|canada)\b(?! or india)|"
+    r"\$\s?\d{2,3},\d{3}\s*(-|–|to)\s*\$\s?\d{2,3},\d{3}", re.I)
+
+
+def looks_foreign_only(description: str) -> bool:
+    """Remote roles that are really limited to another country (US pay bands, 'must reside in the US')."""
+    return bool(_FOREIGN_ONLY.search(description)) and not re.search(r"\bindia\b|bengaluru|bangalore|hyderabad|"
+                                                                     r"chennai|pune|\binr\b|\blpa\b|lakhs?", description, re.I)
+
 
 def discovery_settings(settings: dict) -> dict:
     return {**DEFAULTS, **(settings.get("discovery") or {})}
@@ -235,6 +247,10 @@ def score_pending(tracker: Tracker, profile: dict, settings: dict, limit: int = 
     for row in rows:
         if not is_relevant_title(row["title"], settings):     # listings stored before this filter existed
             tracker.set_status(row["id"], "skipped", "title not related to your tracks")
+            counts["skipped"] += 1
+            continue
+        if looks_foreign_only(row["description"] or ""):
+            tracker.set_status(row["id"], "skipped", "role appears restricted to another country (e.g. US-only)")
             counts["skipped"] += 1
             continue
         if len((row["description"] or "").strip()) < MIN_DESCRIPTION_CHARS:

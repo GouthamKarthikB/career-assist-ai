@@ -8,6 +8,9 @@ facts:
   authorized_india: true
   needs_sponsorship: false
   currently_employed: true
+  # address: "..."      # some company sites require a postal address
+  # state: Karnataka
+  # postal_code: "5600xx"
   # citizenship: ["Citizen (India)", "Indian"]   # preference list matched against the form's options
   # current_city: Bangalore     # defaults to contact.location in your profile
 

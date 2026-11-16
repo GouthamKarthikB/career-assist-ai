@@ -42,6 +42,12 @@ _CITY_ALIASES = {"bengaluru": "bangalore", "gurugram": "gurgaon", "new delhi": "
                  "greater noida": "noida"}
 
 
+_STATE_OF = {"bangalore": "Karnataka", "mysore": "Karnataka", "mangalore": "Karnataka", "hyderabad": "Telangana",
+             "chennai": "Tamil Nadu", "coimbatore": "Tamil Nadu", "pune": "Maharashtra", "mumbai": "Maharashtra",
+             "nagpur": "Maharashtra", "delhi": "Delhi", "noida": "Uttar Pradesh", "gurgaon": "Haryana",
+             "kolkata": "West Bengal", "ahmedabad": "Gujarat", "kochi": "Kerala", "trivandrum": "Kerala"}
+
+
 def _city(name: str) -> str:
     n = re.sub(r"\s+", " ", (name or "").lower()).strip()
     return _CITY_ALIASES.get(n, n)
@@ -137,7 +143,7 @@ class AnswerBank:
         raw = self._custom(q)
         if raw is None:
             raw = self._rules(q)
-        if raw is None and self.use_llm:
+        if raw is None and self.use_llm and q.required:   # never spend LLM calls on optional fields
             raw = self._llm(q)
         if raw is None:
             if q.required:
@@ -179,6 +185,13 @@ class AnswerBank:
             return str(round(lpa * 100_000 / 12))
         return str(round(lpa * 100_000))          # plain number fields expect rupees
 
+    def _city_answer(self):
+        city = self.facts.get("current_city") or ""
+        if not city:
+            return None
+        state = self.facts.get("state") or _STATE_OF.get(_city(city), "")
+        return [f"{city}, {state}", city] if state else [city]
+
     def _years(self, q: Question, years: float):
         if q.options:
             return pick_range(q.options, years) or [str(math.floor(years)), _num(years)]
@@ -196,12 +209,22 @@ class AnswerBank:
             return name[0] if name else None
         if re.search(r"last name|surname|family name", L):
             return " ".join(name[1:]) or None
-        if re.search(r"^(full )?name\b", L):
+        if re.search(r"^(full )?name\b|\b(your|full|candidate'?s?|applicant'?s?) name\b", L) and \
+           not re.search(r"company|employer|organi[sz]ation|school|college|university|reference|father|mother", L):
             return self.profile.get("name")
+        # postal address - only from facts you add to private/answers.yaml (never invented)
+        if re.search(r"postal|pin ?code|zip", L):
+            return f.get("postal_code") or None
+        if re.search(r"\b(state|province|region)\b", L) and len(L) < 40 and not re.search(r"please state|statement", L):
+            return f.get("state") or None
+        if re.search(r"\baddress\b", L) and not re.search(r"e-?mail|ip address", L):
+            return f.get("address") or None
         if re.search(r"e-?mail", L):
             return contact.get("email")
         if re.search(r"country code|phone country", L):
             return ["India (+91)", "+91", "India"]
+        if re.search(r"^country\b|country of residence|which country|current country", L):
+            return ["India"]
         if re.search(r"phone|mobile|contact number", L):
             digits = re.sub(r"\D", "", str(contact.get("phone") or ""))
             return digits[-10:] if len(digits) >= 10 else None
@@ -261,10 +284,10 @@ class AnswerBank:
             if "relocat" in L:
                 return yes if f["willing_to_relocate"] else no
             if re.search(r"current (city|location)|where are you (based|located)", L):
-                return f["current_city"] or None
+                return self._city_answer()
             return yes if f["willing_to_relocate"] else no
         if re.search(r"current (city|location)|where are you (based|located)|^city\b|^location\b", L):
-            return f["current_city"] or None
+            return self._city_answer()
         if re.search(r"on-?site|work from office|wfo|hybrid|in-office|office \d+ days", L):
             return yes if f["willing_onsite"] else no
 

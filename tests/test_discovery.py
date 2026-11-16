@@ -198,3 +198,11 @@ def test_run_discovery_with_fake_source():
     assert src.detail_calls == 3
     assert len(t.needing_score()) == 3
     assert t.last_searched("fake", "AI Engineer", "Remote")
+
+
+def test_looks_foreign_only():
+    from career_assist.discover import looks_foreign_only
+    assert looks_foreign_only("Remote. United States Wage Range: $100,000 - $130,000")
+    assert looks_foreign_only("Candidates must reside in the United States.")
+    assert not looks_foreign_only("Remote (India). Must reside in the United States or India.")
+    assert not looks_foreign_only("Bangalore office. Salary 15-20 LPA")

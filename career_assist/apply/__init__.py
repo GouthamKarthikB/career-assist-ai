@@ -51,11 +51,11 @@ def check_page_health(page) -> None:
         raise AccountWarning(_WARNING.search(body).group(0))
 
 
-def screenshot(page, folder: Path, name: str) -> str:
+def screenshot(page, folder: Path, name: str, full_page: bool = False) -> str:
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / f"{re.sub(r'[^A-Za-z0-9_-]+', '_', name)[:80]}.png"
     try:
-        page.screenshot(path=str(path), full_page=False)
+        page.screenshot(path=str(path), full_page=full_page)
         return str(path)
     except Exception:
         return ""
