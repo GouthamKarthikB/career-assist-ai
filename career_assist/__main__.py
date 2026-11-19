@@ -198,6 +198,25 @@ def cmd_apply(args) -> None:
         print(f"STOPPED: {res['stopped']}")
 
 
+def _start_watchdog(hours: float) -> None:
+    """Hard stop for a run that hangs (a frozen network call once blocked all runs for three days)."""
+    import os
+    import threading
+    from datetime import datetime
+
+    def _kill():
+        print(f"{datetime.now():%Y-%m-%d %H:%M} WATCHDOG: run exceeded {hours:g} h - terminating", flush=True)
+        try:
+            from .tracker import Tracker
+            Tracker().log_event(None, "autopilot:watchdog", f"killed after {hours:g} h")
+        finally:
+            os._exit(3)
+
+    timer = threading.Timer(hours * 3600, _kill)
+    timer.daemon = True
+    timer.start()
+
+
 def cmd_autopilot(args) -> None:
     from datetime import datetime, timedelta
 
@@ -210,6 +229,7 @@ def cmd_autopilot(args) -> None:
             print(f"{datetime.now():%Y-%m-%d %H:%M} autopilot not due (last run {last})")
             return
     t.log_event(None, "autopilot:start")
+    _start_watchdog(float((load_settings().get("autopilot") or {}).get("max_hours", 2.5)))
     report = run_autopilot(t, load_profile(), load_settings(), skip_discovery=args.skip_discovery)
     print(f"\nReport: {report}")
 
