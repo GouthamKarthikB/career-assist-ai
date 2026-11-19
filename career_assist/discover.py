@@ -169,13 +169,33 @@ def run_discovery(tracker: Tracker, settings: dict, profile: dict, sources: list
     with ExitStack() as stack:
         srcs = source_objects or _open_sources(names, settings, years, stack, headless)
         for name, src in srcs.items():
+            cooldown = _cooldown_until(tracker, name)
+            if cooldown:
+                log(f"[{name}] skipped: rate-limited earlier, cooling down until {cooldown}")
+                continue
             try:
                 _search_source(name, src, tracker, settings, cfg, years, blocklist, pacer, max_q, totals, log)
                 if fetch_details:
                     _fetch_details(name, src, tracker, blocklist, pacer, int(cfg["max_details_per_run"]), totals, log)
             except SourceBlocked as e:
                 log(f"[{name}] stopped: {e}")
+                if "429" in str(e) or "999" in str(e):
+                    tracker.log_event(None, f"ratelimit:{name}", str(e))   # back off for COOLDOWN_HOURS
     return totals
+
+
+COOLDOWN_HOURS = 24
+
+
+def _cooldown_until(tracker, name: str) -> str:
+    """After a rate-limit response, leave that source alone for a day instead of hammering it again."""
+    from datetime import datetime, timedelta
+
+    last = tracker.db.execute("SELECT MAX(at) FROM events WHERE kind = ?", (f"ratelimit:{name}",)).fetchone()[0]
+    if not last:
+        return ""
+    until = datetime.fromisoformat(last) + timedelta(hours=COOLDOWN_HOURS)
+    return until.strftime("%d %b %H:%M") if until > datetime.now() else ""
 
 
 def _search_source(name, src, tracker, settings, cfg, years, blocklist, pacer, max_q, totals, log):
@@ -184,7 +204,17 @@ def _search_source(name, src, tracker, settings, cfg, years, blocklist, pacer, m
         found = 0
         for page in range(int(cfg["pages_per_query"])):
             pacer.wait()
-            postings = src.search(q.keywords, q.location, page)
+            try:
+                postings = src.search(q.keywords, q.location, page)
+            except SourceBlocked:
+                raise
+            except Exception as e:      # one failed page (network blip, timeout) must not end discovery
+                log(f"[{name}] {q.keywords} @ {q.location}: search failed ({str(e).splitlines()[0][:100]})")
+                failures = totals.setdefault("search_failures", 0) + 1
+                totals["search_failures"] = failures
+                if failures >= 4:
+                    raise SourceBlocked(f"{failures} failed searches - network or site problem") from e
+                break
             totals["searched"] += 1
             found += len(postings)
             for p in postings:

@@ -206,3 +206,30 @@ def test_looks_foreign_only():
     assert looks_foreign_only("Candidates must reside in the United States.")
     assert not looks_foreign_only("Remote (India). Must reside in the United States or India.")
     assert not looks_foreign_only("Bangalore office. Salary 15-20 LPA")
+
+
+class FlakySource(FakeSource):
+    def __init__(self):
+        super().__init__()
+        self.calls = 0
+
+    def search(self, keywords, location, page=0):
+        self.calls += 1
+        if self.calls == 1:
+            raise RuntimeError("net::ERR_NETWORK_CHANGED")
+        return super().search(keywords, location, page)
+
+
+def test_one_failed_search_does_not_stop_discovery():
+    t = Tracker(":memory:", blocklist=Blocklist.from_settings(SETTINGS))
+    totals = run_discovery(t, SETTINGS, PROFILE, max_queries=10, sleep=lambda s: None,
+                           source_objects={"fake": FlakySource()}, log=lambda *a: None)
+    assert totals["search_failures"] == 1 and totals["searched"] == 5
+
+
+def test_rate_limit_cooldown():
+    from career_assist.discover import _cooldown_until
+    t = Tracker(":memory:")
+    assert _cooldown_until(t, "linkedin") == ""
+    t.log_event(None, "ratelimit:linkedin", "HTTP 429")
+    assert _cooldown_until(t, "linkedin") != ""
