@@ -15,7 +15,7 @@ from .form import fill_form
 
 _SUCCESS = re.compile(r"applied successfully|successfully applied|application (has been )?(sent|submitted)|"
                       r"you have (already )?applied|thank you for applying|applied for this job", re.I)
-_APPLIED_BTN = re.compile(r"^\s*(already\s+)?applied\s*✓?\s*$", re.I)
+_APPLIED_BTN = re.compile(r"^\s*((already\s+)?applied|application sent)\s*[✓!]?\s*$", re.I)
 _APPLY_BTN = re.compile(r"^\s*(easy\s+|quick\s+)?apply(\s+now)?\s*$", re.I)
 _LOGIN_BTN = re.compile(r"(login|log in|sign ?in|register|sign ?up) to apply", re.I)
 _CLOSED = re.compile(r"no longer (accepting|available|active)|job (has )?(expired|closed)|position (is )?closed|"
@@ -50,6 +50,22 @@ def _button(scope, pattern):
         except Exception:
             continue
     return None
+
+
+def _click(loc) -> None:
+    """Click like a person. Some sites wrap the button in a link that Playwright's hit-test sees as
+    'covering' it (Instahyre), so fall back to a forced click, then a DOM click."""
+    try:
+        loc.click(timeout=8000)
+        return
+    except Exception:
+        pass
+    try:
+        loc.click(force=True, timeout=8000)
+        return
+    except Exception:
+        pass
+    loc.evaluate("e => e.click()")
 
 
 def _dialog(page):
@@ -112,7 +128,7 @@ def apply_board(page, job, resume_pdf: str | None, bank: AnswerBank, submit: boo
     if not submit:
         return ApplyResult("dry_run", f"Apply button found on {site} (not clicked)", screenshot(page, shots, f"{tag}_final"))
 
-    btn.click()
+    _click(btn)
     page.wait_for_timeout(4000)
     bank.unanswered = []
     bank.flags = set()
@@ -131,7 +147,7 @@ def apply_board(page, job, resume_pdf: str | None, bank: AnswerBank, submit: boo
             shot = screenshot(page, shots, f"{tag}_applied")
             close = _button(dialog, re.compile(r"^(close|ok|okay|done|got it)$", re.I))
             if close is not None:
-                close.click()
+                _click(close)
             return ApplyResult("applied", f"{site} apply submitted", shot)
         _untick_similar_jobs(dialog)
         missing = fill_form(dialog, bank, resume_pdf, step=step)
@@ -146,7 +162,7 @@ def apply_board(page, job, resume_pdf: str | None, bank: AnswerBank, submit: boo
         if nxt is None:
             return ApplyResult("needs_review", f"unexpected popup on {site} (no Submit/Next button)",
                                screenshot(page, shots, f"{tag}_popup"))
-        nxt.click()
+        _click(nxt)
         page.wait_for_timeout(3500)
     return ApplyResult("needs_review", f"more than {MAX_STEPS} steps on {site}", screenshot(page, shots, f"{tag}_steps"))
 
