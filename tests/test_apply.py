@@ -299,3 +299,35 @@ def test_company_closed_posting(browser, bank, tmp_path):
         body="<h1>Position no longer available</h1><a href='/'>Back to careers</a>", content_type="text/html"))
     r = apply_company(page, {"id": 8, "apply_url": "https://jobs.example/j/1", "source": "naukri"}, None, bank, True, tmp_path)
     assert r.outcome == "closed"
+
+
+BOARD_PAGE = """
+<div id="job"><h1>AI Engineer</h1><button id="apply">Apply</button></div>
+<div id="screen" style="display:none">
+  <p>Before you submit your application, tell the recruiter more about yourself</p>
+  <form onsubmit="return false">
+    <p>1. What is your notice period? (in days)*</p><textarea id="q1"></textarea>
+    <button type="button" id="send">Submit</button>
+  </form>
+  <div class="similar"><span>Other job</span><button onclick="window.wrong=1">Apply</button></div>
+</div>
+<div id="done" style="display:none">Your application has been submitted successfully!</div>
+<script>
+  document.getElementById('apply').onclick = () => {
+    document.getElementById('job').style.display = 'none';
+    document.getElementById('screen').style.display = 'block'; };
+  document.getElementById('send').onclick = () => {
+    if (!document.getElementById('q1').value) return;
+    document.getElementById('screen').style.display = 'none';
+    document.getElementById('done').style.display = 'block'; };
+</script>
+"""
+
+
+def test_board_full_page_screening_form(browser, bank, tmp_path):
+    from career_assist.apply.boards import apply_board
+    page = browser.new_page()
+    page.route("https://board.example/**", lambda route: route.fulfill(body=BOARD_PAGE, content_type="text/html"))
+    r = apply_board(page, {"id": 9, "url": "https://board.example/j/9"}, None, bank, True, tmp_path, "hirist")
+    assert r.outcome == "applied", r
+    assert not page.evaluate("window.wrong")

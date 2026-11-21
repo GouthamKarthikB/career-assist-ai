@@ -52,6 +52,28 @@ def _button(scope, pattern):
     return None
 
 
+_PAGE_NEXT = re.compile(r"^\s*(submit( (application|form|answers))?|send application|continue|next|"
+                        r"save (and|&) (continue|submit))\s*$", re.I)
+_PAGE_FORM_TEXT = re.compile(r"before you submit|mandatory question|submit a form|screening question|"
+                             r"answer (the|these|a few) questions", re.I)
+
+
+def _page_form(page):
+    """A screening questionnaire shown as a whole page after clicking Apply."""
+    if not _PAGE_FORM_TEXT.search(_body(page, 4000)):
+        return None
+    for sel in ("form", "main", "body"):
+        loc = page.locator(sel)
+        try:
+            for i in range(min(loc.count(), 5)):
+                c = loc.nth(i)
+                if c.is_visible() and c.locator("textarea, input:not([type=hidden]), select").count():
+                    return c
+        except Exception:
+            continue
+    return None
+
+
 def _click(loc) -> None:
     """Click like a person. Some sites wrap the button in a link that Playwright's hit-test sees as
     'covering' it (Instahyre), so fall back to a forced click, then a DOM click."""
@@ -135,14 +157,18 @@ def apply_board(page, job, resume_pdf: str | None, bank: AnswerBank, submit: boo
     for step in range(MAX_STEPS):
         check_page_health(page)
         dialog = _dialog(page)
+        next_pattern = _NEXT
         if dialog is None:
             if _applied_now(page):
                 return ApplyResult("applied", f"{site} apply submitted", screenshot(page, shots, f"{tag}_applied"))
             page.wait_for_timeout(3000)
             if _applied_now(page):
                 return ApplyResult("applied", f"{site} apply submitted", screenshot(page, shots, f"{tag}_applied"))
-            return ApplyResult("needs_review", f"clicked Apply on {site} but saw no confirmation - check it",
-                               screenshot(page, shots, f"{tag}_unknown"))
+            dialog = _page_form(page)            # screening questions on a full page (Hirist "Submit a Form")
+            next_pattern = _PAGE_NEXT            # never "Apply" here - similar-job cards have Apply buttons
+            if dialog is None:
+                return ApplyResult("needs_review", f"clicked Apply on {site} but saw no confirmation - check it",
+                                   screenshot(page, shots, f"{tag}_unknown"))
         if _SUCCESS.search(dialog.inner_text()[:3000]):
             shot = screenshot(page, shots, f"{tag}_applied")
             close = _button(dialog, re.compile(r"^(close|ok|okay|done|got it)$", re.I))
@@ -158,7 +184,7 @@ def apply_board(page, job, resume_pdf: str | None, bank: AnswerBank, submit: boo
             return ApplyResult("needs_review", "unanswered required questions",
                                screenshot(page, shots, f"{tag}_needs_review"), missing)
         _untick_similar_jobs(dialog)            # the form may have re-rendered
-        nxt = _button(dialog, _NEXT)
+        nxt = _button(dialog, next_pattern)
         if nxt is None:
             return ApplyResult("needs_review", f"unexpected popup on {site} (no Submit/Next button)",
                                screenshot(page, shots, f"{tag}_popup"))

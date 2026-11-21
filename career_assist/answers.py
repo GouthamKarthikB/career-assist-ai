@@ -236,7 +236,8 @@ class AnswerBank:
             return contact.get("github") or contact.get("linkedin") or None
 
         # compensation & notice
-        if re.search(r"expected (ctc|salary|compensation|pay)|salary expectation|desired (salary|pay|ctc|compensation)", L):
+        if re.search(r"expected (ctc|salary|compensation|pay)|salary expectation|desired (salary|pay|ctc|compensation)|"
+                     r"(salary|ctc|compensation|pay)\b.{0,30}\bexpecting|expecting\b.{0,30}\b(salary|ctc|compensation)", L):
             return self._money(f["expected_ctc_lpa"], q)
         if re.search(r"\bctc\b|salary|compensation|\bpackage\b", L) and not re.search(r"expect|desired|hike", L):
             return self._money(f["current_ctc_lpa"], q)
