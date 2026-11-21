@@ -219,7 +219,7 @@ class AnswerBank:
             return f.get("state") or None
         if re.search(r"\baddress\b", L) and not re.search(r"e-?mail|ip address", L):
             return f.get("address") or None
-        if re.search(r"e-?mail", L):
+        if re.search(r"e-?mail|^\S+@\S+\.\S+$", L):          # placeholder like you@example.com
             return contact.get("email")
         if re.search(r"country code|phone country", L):
             return ["India (+91)", "+91", "India"]
@@ -249,7 +249,8 @@ class AnswerBank:
             return yes if f["notice_days"] == 0 else no
 
         # experience
-        m = re.search(r"years?.{0,40}?(?:experience|exp|worked).{0,15}?\b(?:with|in|on|using|of)\s+(.+)$", L)
+        m = re.search(r"(?:years?.{0,40}?(?:experience|exp|worked).{0,15}?|^(?:exp|experience|yrs of exp)\s*)"
+                      r"\b(?:with|in|on|using|of)\s+(.+)$", L)
         if m and not re.search(r"total|overall|professional|work experience\??$", m.group(1)):
             skill = re.sub(r"\(.*?\)|[?*]|\.$", "", m.group(1)).strip()
             # "years in AI/ML Engineer" -> the skill is "AI/ML"; any part present in the profile counts
@@ -257,7 +258,8 @@ class AnswerBank:
             parts = [s.strip() for s in re.split(r"[/,&]| and | or ", skill) if s.strip()]
             known = self.has_skill(skill) or any(self.has_skill(p) for p in parts)
             return self._years(q, self.years if known else 0)
-        if re.search(r"(total|overall|relevant|professional|work|years of) experience|how many years", L):
+        if re.search(r"(total|overall|relevant|professional|work|years of) (experience|exp)|how many years|"
+                     r"\byrs\b.{0,8}\bexp|^(total )?exp(erience)?\b", L):
             return self._years(q, self.years)
         m = re.search(r"(?:experience|knowledge|hands-on|worked|employed|familiar|proficien\w*|expertise)\s+"
                       r"(?:with|in|on|using|for|at)\s+(.+?)\??\*?$", L)
