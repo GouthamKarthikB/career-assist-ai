@@ -331,3 +331,25 @@ def test_board_full_page_screening_form(browser, bank, tmp_path):
     r = apply_board(page, {"id": 9, "url": "https://board.example/j/9"}, None, bank, True, tmp_path, "hirist")
     assert r.outcome == "applied", r
     assert not page.evaluate("window.wrong")
+
+
+TERMS_DIV_PAGE = """
+<form id="f"><label><input type="checkbox" id="t" required> I agree with the terms and conditions</label></form>
+<div id="m" style="display:none;position:fixed;top:0;left:0;right:0;height:300px;overflow-y:auto">
+  <div style="height:2000px">Terms ...</div><div id="ok" class="btn">AGREE</div></div>
+<script>
+  const box = document.getElementById('t'), m = document.getElementById('m');
+  box.addEventListener('click', e => { if (!box.dataset.agreed) { e.preventDefault(); m.style.display = 'block'; } });
+  document.getElementById('ok').onclick = () => {
+    if (m.scrollTop + m.clientHeight < m.scrollHeight - 5) return;      // must read to the end
+    box.dataset.agreed = '1'; box.checked = true; m.style.display = 'none'; };
+</script>
+"""
+
+
+def test_consent_popup_with_div_agree_after_scrolling(browser, bank):
+    from career_assist.apply.form import fill_form
+    page = browser.new_page()
+    page.set_content(TERMS_DIV_PAGE)
+    assert fill_form(page.locator("#f"), bank) == []
+    assert page.locator("#t").is_checked()

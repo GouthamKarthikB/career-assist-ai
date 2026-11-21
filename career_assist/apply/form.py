@@ -283,17 +283,35 @@ _AGREE = re.compile(r"^\s*(i\s+)?(agree|accept)(\s+(all|terms))?(\s*(&|and)\s*co
 
 def _accept_terms_popup(page) -> bool:
     """Some consent boxes open a Terms & Conditions popup and only tick once its AGREE button is
-    clicked (EXL). Click that button if one is showing."""
-    for role in ("button", "link"):
-        loc = page.get_by_role(role, name=_AGREE)
+    clicked (EXL). Click that button if one is showing.
+
+    The button may be a plain <div>/<span>, and may stay disabled until the terms are scrolled to the
+    end - so scroll every scrollable box to the bottom first, then look for it by role, then by text."""
+    try:
+        page.evaluate("""() => { for (const e of document.querySelectorAll('*')) {
+            if (e.scrollHeight > e.clientHeight + 20 && /(auto|scroll)/.test(getComputedStyle(e).overflowY))
+                e.scrollTop = e.scrollHeight; } }""")
+        page.wait_for_timeout(600)
+    except Exception:
+        pass
+    candidates = [page.get_by_role("button", name=_AGREE), page.get_by_role("link", name=_AGREE),
+                  page.get_by_text(_AGREE)]
+    for loc in candidates:
         try:
             for i in range(min(loc.count(), 5)):
                 b = loc.nth(i)
-                if b.is_visible():
-                    b.scroll_into_view_if_needed(timeout=3000)
+                if not b.is_visible():
+                    continue
+                b.scroll_into_view_if_needed(timeout=3000)
+                try:
                     b.click(timeout=3000)
-                    page.wait_for_timeout(800)
-                    return True
+                except Exception:
+                    try:
+                        b.click(force=True, timeout=3000)
+                    except Exception:
+                        b.evaluate("e => e.click()")
+                page.wait_for_timeout(800)
+                return True
         except Exception:
             continue
     return False
