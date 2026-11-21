@@ -256,3 +256,20 @@ def test_consent_checkbox_with_terms_popup(browser, bank):
     page.set_content(TERMS_PAGE)
     assert fill_form(page.locator("#f"), bank) == []
     assert page.locator("#t").is_checked()
+
+
+ENQUIRY_PAGE = """
+<form><input placeholder="Name" required><input placeholder="Email" type="email" required>
+<input placeholder="Phone"><textarea placeholder="Message"></textarea>
+<button type="submit">Send Enquiry</button></form>
+"""
+
+
+def test_company_link_to_enquiry_form_is_not_filled(browser, bank, tmp_path):
+    from career_assist.apply.company import apply_company
+    page = browser.new_page()
+    page.route("https://corp.example/**", lambda route: route.fulfill(body=ENQUIRY_PAGE, content_type="text/html"))
+    job = {"id": 7, "apply_url": "https://corp.example/contact", "source": "naukri"}
+    r = apply_company(page, job, None, bank, True, tmp_path)
+    assert r.outcome == "needs_review" and "enquiry" in r.detail
+    assert page.locator("input[type=email]").input_value() == ""

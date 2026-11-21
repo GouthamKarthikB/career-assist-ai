@@ -80,6 +80,21 @@ def resolve_linkedin_apply_url(page, job) -> str:
         return ""
 
 
+# Sales / contact / newsletter forms that company "apply" links sometimes land on - never fill these.
+_NOT_APPLICATION = re.compile(r"enquir|inquir|contact (us|sales|our team)|get in touch|how can we help|"
+                              r"subscribe|newsletter|request (a )?(demo|quote|call)|talk to (sales|an expert|us)|"
+                              r"book a (demo|call|meeting)|tell us how we can help", re.I)
+
+
+def _is_non_application(form) -> bool:
+    try:
+        buttons = " ".join(form.locator('button, input[type=submit]').all_inner_texts()) + " " +                   " ".join(v or "" for v in form.locator("input[type=submit]").evaluate_all("els => els.map(e => e.value)"))
+        text = form.inner_text(timeout=3000)[:1500]
+    except Exception:
+        return False
+    return bool(_NOT_APPLICATION.search(buttons) or _NOT_APPLICATION.search(text))
+
+
 def _form_container(page):
     """The element holding the application form: a <form> with inputs, else the page body."""
     forms = page.locator("form").filter(has=page.locator("input:not([type=hidden]), textarea, select"))
@@ -87,7 +102,7 @@ def _form_container(page):
     for i in range(min(forms.count(), 8)):
         f = forms.nth(i)
         try:
-            if not f.is_visible():
+            if not f.is_visible() or _is_non_application(f):
                 continue
             n = f.locator("input:not([type=hidden]), textarea, select").count()
         except Exception:
@@ -122,7 +137,9 @@ def _reveal_form(page):
 
 
 def _captcha_challenge(page) -> bool:
-    for sel in ('iframe[src*="recaptcha"][src*="bframe"]', 'iframe[src*="hcaptcha"]', 'iframe[title*="challenge" i]'):
+    for sel in ('iframe[src*="recaptcha"][src*="bframe"]', 'iframe[src*="hcaptcha"]', 'iframe[title*="challenge" i]',
+                'iframe[src*="recaptcha"][src*="anchor"]:not([src*="size=invisible"])',   # "I'm not a robot" box
+                'iframe[src*="challenges.cloudflare.com"]', '.cf-turnstile', '.h-captcha'):
         if _visible(page.locator(sel)):
             return True
     return False
@@ -144,6 +161,9 @@ def apply_company(page, job, resume_pdf: str | None, bank: AnswerBank, submit: b
         return ApplyResult("needs_review", f"{ats} site requires an account - apply manually: {page.url}",
                            screenshot(page, shots, f"{tag}_account"))
     form = _reveal_form(page)
+    if form is None and page.locator("form").filter(has_text=_NOT_APPLICATION).count():
+        return ApplyResult("needs_review", f"link leads to a contact/enquiry form, not a job application - {page.url}",
+                           screenshot(page, shots, f"{tag}_enquiry"))
     if form is None:
         return ApplyResult("needs_review", f"no application form found (careers page?) - {page.url}",
                            screenshot(page, shots, f"{tag}_noform"))
