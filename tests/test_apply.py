@@ -290,3 +290,12 @@ def test_labels_above_fields_beat_placeholders(browser, bank):
     page.set_content(UNLINKED_LABELS)
     labels = [f["label"] for f in page.locator("#f").evaluate(_COLLECT_JS, "t_")]
     assert labels == ["Full Name", "Email Address", "Skills / Tech Stack"]
+
+
+def test_company_closed_posting(browser, bank, tmp_path):
+    from career_assist.apply.company import apply_company
+    page = browser.new_page()
+    page.route("https://jobs.example/**", lambda route: route.fulfill(
+        body="<h1>Position no longer available</h1><a href='/'>Back to careers</a>", content_type="text/html"))
+    r = apply_company(page, {"id": 8, "apply_url": "https://jobs.example/j/1", "source": "naukri"}, None, bank, True, tmp_path)
+    assert r.outcome == "closed"

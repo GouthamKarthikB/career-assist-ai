@@ -80,6 +80,10 @@ def resolve_linkedin_apply_url(page, job) -> str:
         return ""
 
 
+_CLOSED = re.compile(r"(position|job|role|posting|opening|vacancy) (is )?no longer (available|open|active|accepting)|"
+                     r"no longer accepting applications|(job|position|posting) (has )?(expired|been filled|closed)|"
+                     r"this (job|position|role) (has been|is) (filled|closed|removed)", re.I)
+
 # Sales / contact / newsletter forms that company "apply" links sometimes land on - never fill these.
 _NOT_APPLICATION = re.compile(r"enquir|inquir|contact (us|sales|our team)|get in touch|how can we help|"
                               r"subscribe|newsletter|request (a )?(demo|quote|call)|talk to (sales|an expert|us)|"
@@ -161,6 +165,12 @@ def apply_company(page, job, resume_pdf: str | None, bank: AnswerBank, submit: b
     if ats in NEEDS_ACCOUNT or _visible(page.locator("input[type=password]")):
         return ApplyResult("needs_review", f"{ats} site requires an account - apply manually: {page.url}",
                            screenshot(page, shots, f"{tag}_account"))
+    try:
+        head = page.locator("body").inner_text(timeout=5000)[:3000]
+    except Exception:
+        head = ""
+    if _CLOSED.search(head) and not _form_container(page):
+        return ApplyResult("closed", f"posting closed on {ats}", screenshot(page, shots, f"{tag}_closed"))
     form = _reveal_form(page)
     if form is None and page.locator("form").filter(has_text=_NOT_APPLICATION).count():
         return ApplyResult("needs_review", f"link leads to a contact/enquiry form, not a job application - {page.url}",
