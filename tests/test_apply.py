@@ -231,3 +231,28 @@ def test_blocking_questions():
     from career_assist.apply.linkedin import _blocking_questions
     text = "Work authorization\nI declare the above is true.*\nConfirmed\nThis field is required\nNotice (days)*\nInvalid input\nNext"
     assert _blocking_questions(text) == ["Confirmed (This field is required)", "Notice (days)* (Invalid input)"]
+
+
+TERMS_PAGE = """
+<form id="f">
+  <label><input type="checkbox" id="t" required> I agree with the terms and conditions</label>
+</form>
+<div id="m" style="display:none"><p>Terms ...</p><button type="button" id="ok">AGREE</button></div>
+<script>
+  const box = document.getElementById('t');
+  box.addEventListener('click', e => {              // ticks only after AGREE in the popup
+    if (!box.dataset.agreed) { e.preventDefault(); document.getElementById('m').style.display = 'block'; }
+  });
+  document.getElementById('ok').onclick = () => {
+    box.dataset.agreed = '1'; box.checked = true; document.getElementById('m').style.display = 'none';
+  };
+</script>
+"""
+
+
+def test_consent_checkbox_with_terms_popup(browser, bank):
+    from career_assist.apply.form import fill_form
+    page = browser.new_page()
+    page.set_content(TERMS_PAGE)
+    assert fill_form(page.locator("#f"), bank) == []
+    assert page.locator("#t").is_checked()

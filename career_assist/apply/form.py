@@ -255,9 +255,32 @@ def _choose(container, field: dict, want, prefix: str) -> None:
         except Exception:
             pass
         container.page.wait_for_timeout(500)
+        if want is True:
+            _accept_terms_popup(container.page)
     final = fresh(9)
     if final is None or not _state(final, want):
         raise RuntimeError("option did not stay selected")
+
+
+_AGREE = re.compile(r"^\s*(i\s+)?(agree|accept)(\s+(all|terms))?(\s*(&|and)\s*continue)?\s*$", re.I)
+
+
+def _accept_terms_popup(page) -> bool:
+    """Some consent boxes open a Terms & Conditions popup and only tick once its AGREE button is
+    clicked (EXL). Click that button if one is showing."""
+    for role in ("button", "link"):
+        loc = page.get_by_role(role, name=_AGREE)
+        try:
+            for i in range(min(loc.count(), 5)):
+                b = loc.nth(i)
+                if b.is_visible():
+                    b.scroll_into_view_if_needed(timeout=3000)
+                    b.click(timeout=3000)
+                    page.wait_for_timeout(800)
+                    return True
+        except Exception:
+            continue
+    return False
 
 
 def _kind(t: str) -> str:
