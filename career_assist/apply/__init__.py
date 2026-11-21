@@ -59,3 +59,19 @@ def screenshot(page, folder: Path, name: str, full_page: bool = False) -> str:
         return str(path)
     except Exception:
         return ""
+
+
+def safe_click(loc, timeout: int = 8000) -> None:
+    """Click like a person. Some sites wrap the button in a link or overlay that Playwright's hit-test
+    sees as 'covering' it, so fall back to a forced click, then a DOM click."""
+    try:
+        loc.click(timeout=timeout)
+        return
+    except Exception:
+        pass
+    try:
+        loc.click(force=True, timeout=timeout)
+        return
+    except Exception:
+        pass
+    loc.evaluate("e => e.click()")

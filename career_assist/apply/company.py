@@ -12,7 +12,7 @@ import re
 from pathlib import Path
 
 from ..answers import AnswerBank
-from . import ApplyResult, screenshot
+from . import ApplyResult, safe_click, screenshot
 from .form import fill_form
 
 ATS = {
@@ -170,7 +170,7 @@ def _reveal_form(page, title: str = ""):
             return None
         try:
             with page.context.expect_page(timeout=4000) as info:
-                opener.click()
+                safe_click(opener)
             new = info.value                       # opened in a new tab: continue there
             new.wait_for_load_state("domcontentloaded")
             page.goto(new.url, wait_until="domcontentloaded")
@@ -246,7 +246,7 @@ def apply_company(page, job, resume_pdf: str | None, bank: AnswerBank, submit: b
     if not submit:
         return ApplyResult("dry_run", f"{ats} form filled (not submitted)", shot)
 
-    btn.first.click()
+    safe_click(btn.first)
     page.wait_for_timeout(6000)
     body = page.locator("body").inner_text(timeout=10_000)[:8000]
     if _DONE.search(body):

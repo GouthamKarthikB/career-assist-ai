@@ -9,7 +9,7 @@ import re
 from pathlib import Path
 
 from ..answers import AnswerBank, Question
-from . import ApplyResult, check_page_health, screenshot
+from . import ApplyResult, check_page_health, safe_click, screenshot
 
 _SUCCESS = re.compile(r"successfully applied|you have applied|applied successfully|applied to\b|application (has been )?sent", re.I)
 MAX_QUESTIONS = 12
@@ -47,7 +47,7 @@ def apply_naukri(page, job, resume_pdf: str | None, bank: AnswerBank, submit: bo
     if not submit:
         return ApplyResult("dry_run", "Apply button found (Naukri applies in one click - not clicked)",
                            screenshot(page, shots, f"nk_{job['id']}_final"))
-    btn.first.click()
+    safe_click(btn.first)
     page.wait_for_timeout(4000)
 
     bank.unanswered = []
