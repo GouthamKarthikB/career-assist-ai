@@ -317,6 +317,18 @@ class AnswerBank:
                      r"gender|race|ethnic|hispanic|latino|disabilit|veteran|pronoun", L):
             return prefer_not
 
+        # skills list ("Skills / Tech Stack", "Key skills") - from the profile's skills section only
+        if not q.options and q.kind in ("text", "textarea") and \
+                re.search(r"^(key |primary |technical |core )?skills?\s*(/|&|and|,)?\s*(tech(nology|nical)? stack|tools)?\s*\*?$|^tech(nology|nical)? stack", L):
+            items = []
+            for v in (self.profile.get("skills") or {}).values():
+                for x in (v if isinstance(v, list) else str(v).split(",")):
+                    x = str(x).strip()
+                    if x and x.lower() not in {i.lower() for i in items}:
+                        items.append(x)
+            if items:
+                return ", ".join(items[:15])
+
         # eligibility
         if re.search(r"\bsponsor|\bvisa\b", L):
             return yes if f["needs_sponsorship"] else no

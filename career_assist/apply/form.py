@@ -24,10 +24,26 @@ _COLLECT_JS = r"""
     }
     const l = labelFor(el); if (l && txt(l.innerText)) return txt(l.innerText);
     const l2 = el.closest('label'); if (l2 && txt(l2.innerText)) return txt(l2.innerText);
+    const up = aboveLabel(el); if (up) return up;      // unlinked <label>/text right above the box
     if (el.placeholder) return txt(el.placeholder);
     let p = el.parentElement;
     for (let i = 0; i < 4 && p; i++, p = p.parentElement) {
       const t = txt(p.innerText); if (t && t.length < 300) return t;
+    }
+    return '';
+  };
+  // A short caption directly above a field that isn't linked with for= (e.g. <label>Full Name</label><input>):
+  // only inside a wrapper that holds this one field, so a section heading is never taken as the label.
+  const FIELDS = 'input:not([type=hidden]), select, textarea';
+  const aboveLabel = el => {
+    let p = el;
+    for (let i = 0; i < 3 && p && p !== root; i++, p = p.parentElement) {
+      if (i && p.querySelectorAll(FIELDS).length > 1) break;
+      for (let s = p.previousElementSibling; s; s = s.previousElementSibling) {
+        if (s.querySelector && s.querySelector(FIELDS)) break;
+        const t = txt(s.innerText);
+        if (t) { if (t.length <= 100) return t; break; }
+      }
     }
     return '';
   };

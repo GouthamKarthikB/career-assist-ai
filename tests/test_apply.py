@@ -273,3 +273,20 @@ def test_company_link_to_enquiry_form_is_not_filled(browser, bank, tmp_path):
     r = apply_company(page, job, None, bank, True, tmp_path)
     assert r.outcome == "needs_review" and "enquiry" in r.detail
     assert page.locator("input[type=email]").input_value() == ""
+
+
+UNLINKED_LABELS = """
+<form id="f"><h3>Basic information</h3>
+  <div><label>Full Name</label><input placeholder="Jane Doe" required></div>
+  <div><label>Email Address</label><input type="email" placeholder="jane@example.com" required></div>
+  <div><label>Skills / Tech Stack</label><input placeholder="React, Node.js, PostgreSQL, Figma..." required></div>
+</form>
+"""
+
+
+def test_labels_above_fields_beat_placeholders(browser, bank):
+    from career_assist.apply.form import _COLLECT_JS
+    page = browser.new_page()
+    page.set_content(UNLINKED_LABELS)
+    labels = [f["label"] for f in page.locator("#f").evaluate(_COLLECT_JS, "t_")]
+    assert labels == ["Full Name", "Email Address", "Skills / Tech Stack"]
