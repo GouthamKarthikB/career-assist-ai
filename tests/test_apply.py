@@ -353,3 +353,32 @@ def test_consent_popup_with_div_agree_after_scrolling(browser, bank):
     page.set_content(TERMS_DIV_PAGE)
     assert fill_form(page.locator("#f"), bank) == []
     assert page.locator("#t").is_checked()
+
+
+CAREERS_LIST = """
+<h1>Careers</h1>
+<div class="card"><h3>Backend Developer Intern</h3><p>Remote. Build APIs and services.</p>
+  <button onclick="open_('intern')">Apply</button></div>
+<div class="card"><h3>Agentic AI Engineer</h3><p>Remote. Design multi-agent systems.</p>
+  <button onclick="open_('ai')">Apply</button></div>
+<form id="f" style="display:none"><h2 id="h"></h2>
+  <input placeholder="Name"><input placeholder="Email" type="email"><input placeholder="Phone">
+  <button type="submit">Submit</button></form>
+<script>function open_(w){ window.opened = w; document.getElementById('h').innerText = 'Apply - ' + w;
+  document.getElementById('f').style.display = 'block'; }</script>
+"""
+
+
+def test_company_careers_list_picks_this_jobs_apply_button(browser, bank, tmp_path):
+    from career_assist.apply.company import apply_company
+    page = browser.new_page()
+    page.route("https://careers.example/**", lambda route: route.fulfill(body=CAREERS_LIST, content_type="text/html"))
+    job = {"id": 10, "apply_url": "https://careers.example/", "source": "naukri", "title": "Agentic AI Engineer"}
+    apply_company(page, job, None, bank, False, tmp_path)
+    assert page.evaluate("window.opened") == "ai"
+    page2 = browser.new_page()
+    page2.route("https://careers.example/**", lambda route: route.fulfill(body=CAREERS_LIST, content_type="text/html"))
+    other = {**job, "id": 11, "title": "Data Engineer"}
+    r = apply_company(page2, other, None, bank, False, tmp_path)
+    assert r.outcome == "needs_review" and "which Apply button" in r.detail
+    assert page2.evaluate("window.opened") is None

@@ -117,19 +117,60 @@ def _form_container(page):
     return best if best is not None and best_n >= 3 else None
 
 
-def _reveal_form(page):
+class AmbiguousOpening(RuntimeError):
+    """A careers list with several Apply buttons and none clearly belonging to this job."""
+
+
+def _title_key(s: str) -> str:
+    return re.sub(r"[^a-z0-9]+", " ", (s or "").lower()).strip()
+
+
+def _pick_opener(page, title: str):
+    """The Apply button for THIS job. On a careers list with several Apply buttons, only the one
+    whose card contains the job title - never just the first (it applied to the wrong role)."""
+    openers = []
+    for role in ("button", "link"):
+        loc = page.get_by_role(role, name=_OPEN_FORM)
+        for i in range(min(loc.count(), 30)):
+            try:
+                if loc.nth(i).is_visible():
+                    openers.append(loc.nth(i))
+            except Exception:
+                continue
+    if not openers:
+        return None
+    if len(openers) == 1:
+        return openers[0]
+    full = _title_key(title)
+    core = _title_key(re.split(r"\s[-|(–]\s?|\(", title or "")[0])
+    matches = []
+    for o in openers:
+        try:
+            card = o.evaluate("""e => { let p = e;
+                for (let i = 0; i < 8 && p.parentElement; i++) { p = p.parentElement;
+                    const t = p.innerText || ''; if (t.length > 40) return t.length < 1500 ? t : ''; }
+                return ''; }""")
+        except Exception:
+            continue
+        k = _title_key(card)
+        if (full and full in k) or (len(core) >= 6 and core in k):
+            matches.append(o)
+    if len(matches) == 1:
+        return matches[0]
+    raise AmbiguousOpening(f"{len(openers)} Apply buttons on the page and {len(matches)} match '{title}'")
+
+
+def _reveal_form(page, title: str = ""):
     form = _form_container(page)
     for _ in range(2):
         if form is not None:
             return form
-        opener = page.get_by_role("button", name=_OPEN_FORM)
-        if not _visible(opener):
-            opener = page.get_by_role("link", name=_OPEN_FORM)
-        if not _visible(opener):
+        opener = _pick_opener(page, title)
+        if opener is None:
             return None
         try:
             with page.context.expect_page(timeout=4000) as info:
-                opener.first.click()
+                opener.click()
             new = info.value                       # opened in a new tab: continue there
             new.wait_for_load_state("domcontentloaded")
             page.goto(new.url, wait_until="domcontentloaded")
@@ -171,7 +212,11 @@ def apply_company(page, job, resume_pdf: str | None, bank: AnswerBank, submit: b
         head = ""
     if _CLOSED.search(head) and not _form_container(page):
         return ApplyResult("closed", f"posting closed on {ats}", screenshot(page, shots, f"{tag}_closed"))
-    form = _reveal_form(page)
+    try:
+        form = _reveal_form(page, job["title"] if "title" in job.keys() else "")
+    except AmbiguousOpening as e:
+        return ApplyResult("needs_review", f"careers list - could not tell which Apply button is this job ({e}) - {page.url}",
+                           screenshot(page, shots, f"{tag}_ambiguous"))
     if form is None and page.locator("form").filter(has_text=_NOT_APPLICATION).count():
         return ApplyResult("needs_review", f"link leads to a contact/enquiry form, not a job application - {page.url}",
                            screenshot(page, shots, f"{tag}_enquiry"))
