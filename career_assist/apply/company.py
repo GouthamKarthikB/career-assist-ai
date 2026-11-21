@@ -83,7 +83,8 @@ def resolve_linkedin_apply_url(page, job) -> str:
 # Sales / contact / newsletter forms that company "apply" links sometimes land on - never fill these.
 _NOT_APPLICATION = re.compile(r"enquir|inquir|contact (us|sales|our team)|get in touch|how can we help|"
                               r"subscribe|newsletter|request (a )?(demo|quote|call)|talk to (sales|an expert|us)|"
-                              r"book a (demo|call|meeting)|tell us how we can help", re.I)
+                              r"book a (demo|call|meeting|conversation)|tell us how we can help|request (early )?access|"
+                              r"what are you building|work email|join (the )?waitlist|start (your )?free trial", re.I)
 
 
 def _is_non_application(form) -> bool:
