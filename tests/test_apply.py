@@ -39,7 +39,7 @@ def test_answer_rules(bank):
     assert a("Notice period (days)", kind="number") == "0"
     assert a("How many years of experience do you have with Python?", kind="number") == "1"
     assert a("How many years of experience do you have with Kubernetes?", kind="number") == "0"
-    assert a("How many years of total work experience do you have?") == "1.5"
+    assert a("How many years of total work experience do you have?") == "1"
     assert a("Do you have experience with Django?", options=["Yes", "No"], kind="radio") == "Yes"
     assert a("Do you have experience with Golang?", options=["Yes", "No"], kind="radio") == "No"
     assert a("Are you comfortable relocating to Pune?", options=["Yes", "No"]) == "Yes"

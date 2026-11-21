@@ -195,7 +195,7 @@ class AnswerBank:
     def _years(self, q: Question, years: float):
         if q.options:
             return pick_range(q.options, years) or [str(math.floor(years)), _num(years)]
-        return str(math.floor(years)) if q.kind == "number" else _num(years)
+        return str(math.floor(years))     # whole number: many forms reject "1.5"; rounding down stays honest
 
     def _rules(self, q: Question):  # noqa: C901 - a flat list of rules is the clearest form here
         L = _norm(q.label)
