@@ -109,7 +109,8 @@ _COLLECT_JS = r"""
       (/\*\s*$/.test(above) && label && above.replace(/\*\s*$/, '').trim().startsWith(label.slice(0, 25)));
     const f = {id, type, label, required: required || starred, options: [],
                value: type === 'checkbox' ? (el.checked ? 'checked' : '') : (el.value || ''),
-               combobox: el.getAttribute('role') === 'combobox' || !!el.getAttribute('aria-autocomplete')};
+               combobox: el.getAttribute('role') === 'combobox' || !!el.getAttribute('aria-autocomplete'),
+               hint: el.placeholder || ''};
     if (type === 'select') {
       f.options = [...el.options].map(o => txt(o.text));
       const sel = el.options[el.selectedIndex];
@@ -156,7 +157,11 @@ def fill_form(container, bank: AnswerBank, resume_pdf: str | None = None, step: 
                 continue
             if f["value"]:
                 continue                          # pre-filled by the site (e.g. email, phone)
-            q = Question(label=label, kind=_kind(kind), options=f["options"], required=bool(f["required"]))
+            hint = f.get("hint") or ""
+            qlabel = label
+            if hint and hint not in label and re.search(r"(dd|mm|yy).*(dd|mm|yy)", hint, re.I):
+                qlabel = f"{label} ({hint})"         # date format shown only as placeholder (mm/dd/yyyy)
+            q = Question(label=qlabel, kind=_kind(kind), options=f["options"], required=bool(f["required"]))
             ans = bank.answer(q)
             if ans is None:
                 if f["required"]:

@@ -241,6 +241,18 @@ class AnswerBank:
             return self._money(f["expected_ctc_lpa"], q)
         if re.search(r"\bctc\b|salary|compensation|\bpackage\b", L) and not re.search(r"expect|desired|hike", L):
             return self._money(f["current_ctc_lpa"], q)
+        # a start DATE ("Date Available", "Earliest start date") - only for immediate joiners: today
+        if re.search(r"date available|available (start )?date|(earliest |possible )?(start|joining) date|"
+                     r"date (you can|of) (join|start)|availability date", L) and f["notice_days"] == 0:
+            from datetime import date
+            d = date.today()
+            if q.kind == "date" or re.search(r"yyyy[-/]mm[-/]dd", L):
+                return d.strftime("%Y-%m-%d")
+            if re.search(r"mm[-/]dd[-/]yyyy", L):
+                return d.strftime("%m/%d/%Y")
+            if re.search(r"dd[-/]mm[-/]yyyy", L):
+                return d.strftime("%d/%m/%Y" if "/" in L else "%d-%m-%Y")
+            return d.strftime("%d %B %Y")                  # unambiguous when no format is shown
         if re.search(r"notice period|how soon can you join|when can you (join|start)|earliest (start|joining)", L):
             if q.kind == "number" or re.search(r"\bdays?\b|\bweeks?\b", L):
                 return None if f["notice_days"] is None else str(f["notice_days"])
