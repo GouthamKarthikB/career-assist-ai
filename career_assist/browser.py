@@ -80,7 +80,8 @@ def logged_in(ctx) -> dict[str, bool]:
     urls = [p.url for p in ctx.pages]
     return {
         "linkedin": "li_at" in names,
-        "naukri": "nauk_at" in names or any("naukri.com/mnjuser" in u for u in urls),
+        # nauk_at is a short-lived token re-issued from the long-lived refresh cookie nauk_rt
+        "naukri": bool({"nauk_at", "nauk_rt"} & names) or any("naukri.com/mnjuser" in u for u in urls),
         "hirist": _hirist_logged_in(ctx, urls),
         "instahyre": any(c["name"] == "sessionid" and "instahyre" in c.get("domain", "") for c in cookies)
                      or any(re.search(r"instahyre\.com/candidate/", u) for u in urls),
