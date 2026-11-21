@@ -236,7 +236,7 @@ class AnswerBank:
             return contact.get("github") or contact.get("linkedin") or None
 
         # compensation & notice
-        if re.search(r"expected (ctc|salary|compensation|pay)|salary expectation|desired salary", L):
+        if re.search(r"expected (ctc|salary|compensation|pay)|salary expectation|desired (salary|pay|ctc|compensation)", L):
             return self._money(f["expected_ctc_lpa"], q)
         if re.search(r"\bctc\b|salary|compensation|\bpackage\b", L) and not re.search(r"expect|desired|hike", L):
             return self._money(f["current_ctc_lpa"], q)
@@ -336,6 +336,9 @@ class AnswerBank:
             return yes if f["authorized_india"] else no
         if re.search(r"citizen", L):
             return f.get("citizenship")
+        if not q.options and re.search(r"^(name of (your )?)?(college|university|institut(e|ion)|school)"
+                                       r"(\s*(/|or)\s*(college|university|institute))?\s*(name)?\s*\*?$", L):
+            return (self.profile.get("education") or [{}])[0].get("institution") or None
         if re.search(r"type of degree|which degree|highest (degree|qualification|education)|"
                      r"education(al)? (level|qualification)|^qualification|^degree", L):
             edu = (self.profile.get("education") or [{}])[0].get("degree", "")
