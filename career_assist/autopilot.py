@@ -62,7 +62,7 @@ def auto_approve(tracker: Tracker, settings: dict, log=print) -> int:
 
 def apply_queue(tracker: Tracker, cfg: dict, limit: int):
     rows = tracker.jobs(status="approved", limit=1000)
-    ok = [r for r in rows if r["source"] in cfg["sources"] and (r["easy_apply"] != 0 or cfg["company_sites"])]
+    ok = [r for r in rows if (r["source"] in cfg["sources"] or r["source"] == "manual") and (r["easy_apply"] != 0 or cfg["company_sites"])]
     # in-platform applications first (most reliable), then company sites; best score first within each
     return sorted(ok, key=lambda r: (r["easy_apply"] == 0, -(r["score"] or 0)))[:limit]
 
@@ -94,7 +94,9 @@ def run_apply(tracker: Tracker, profile: dict, settings: dict, submit: bool | No
         from .apply.linkedin import apply_linkedin
         from .apply.naukri import apply_naukri
         from .apply.company import apply_company
-        appliers = {"linkedin": apply_linkedin, "naukri": apply_naukri, "company": apply_company}
+        from .apply.boards import apply_hirist, apply_instahyre
+        appliers = {"linkedin": apply_linkedin, "naukri": apply_naukri, "company": apply_company,
+                    "hirist": apply_hirist, "instahyre": apply_instahyre}
 
     # Tailor resumes BEFORE opening the browser: PDF rendering starts its own Playwright, which
     # can't run inside the already-running sync browser session.
@@ -106,6 +108,16 @@ def run_apply(tracker: Tracker, profile: dict, settings: dict, submit: bool | No
     def _run(ctx):
         page = ctx.pages[0] if ctx.pages else ctx.new_page()
         dead_sources: set[str] = set()
+        try:                            # newer boards: never click Apply while logged out
+            from .browser import logged_in
+            status = logged_in(ctx)
+            for site in ("hirist", "instahyre"):
+                if any(r["source"] == site and r["easy_apply"] != 0 for r in queue) and not status.get(site):
+                    dead_sources.add(site)
+                    res["errors"].append(f"{site}: not logged in - run `login --site {site}`")
+                    log(f"[{site}] not logged in - skipping it for this run")
+        except Exception:
+            pass
         errors_in_row = 0
         for i, row in enumerate(queue):
             if row["source"] in dead_sources:
@@ -164,7 +176,8 @@ def run_apply(tracker: Tracker, profile: dict, settings: dict, submit: bool | No
 def _resume_for(tracker: Tracker, row, profile: dict, cfg: dict, log) -> str | None:
     if row["resume_path"] and Path(row["resume_path"]).exists():
         return row["resume_path"]
-    naukri_native = row["source"] == "naukri" and row["easy_apply"] != 0
+    # Naukri/Hirist/Instahyre apply with the resume stored on your profile there - no upload
+    naukri_native = row["source"] in ("naukri", "hirist", "instahyre") and row["easy_apply"] != 0
     if not cfg["tailor_resume"] or naukri_native or not row["analysis_json"]:
         return None                                   # Naukri applies with your Naukri profile resume
     from .matcher import JDAnalysis

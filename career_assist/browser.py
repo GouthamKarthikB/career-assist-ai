@@ -5,6 +5,7 @@ You log in manually once (`python -m career_assist login`); cookies are kept in 
 """
 from __future__ import annotations
 
+import re
 import time
 from contextlib import contextmanager
 
@@ -15,6 +16,8 @@ PROFILE_DIR = ROOT / "browser_profile"
 LOGIN_PAGES = {
     "linkedin": "https://www.linkedin.com/login",
     "naukri": "https://www.naukri.com/nlogin/login",
+    "hirist": "https://www.hirist.tech/login",
+    "instahyre": "https://www.instahyre.com/login/",
 }
 
 
@@ -71,10 +74,27 @@ def login(sites: list[str], timeout_min: int = 15) -> None:
 
 
 def logged_in(ctx) -> dict[str, bool]:
-    """Detect a logged-in session from each site's auth cookie (or the post-login URL for Naukri)."""
-    names = {c["name"] for c in ctx.cookies()}
+    """Detect a logged-in session from each site's auth cookie / post-login page."""
+    cookies = ctx.cookies()
+    names = {c["name"] for c in cookies}
     urls = [p.url for p in ctx.pages]
     return {
         "linkedin": "li_at" in names,
         "naukri": "nauk_at" in names or any("naukri.com/mnjuser" in u for u in urls),
+        "hirist": _hirist_logged_in(ctx, urls),
+        "instahyre": any(c["name"] == "sessionid" and "instahyre" in c.get("domain", "") for c in cookies)
+                     or any(re.search(r"instahyre\.com/candidate/", u) for u in urls),
     }
+
+
+def _hirist_logged_in(ctx, urls) -> bool:
+    if any(re.search(r"hirist\.tech/(jobfeed|profile|applied-jobs)", u) for u in urls):
+        return True
+    if not any("hirist" in c.get("domain", "") for c in ctx.cookies()):
+        return False
+    try:                       # the API answers 401 to anonymous visitors
+        r = ctx.request.get("https://gladiator.hirist.tech/auth/validate", timeout=10_000,
+                            headers={"Origin": "https://www.hirist.tech", "Referer": "https://www.hirist.tech/"})
+        return r.status == 200
+    except Exception:
+        return False

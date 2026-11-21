@@ -29,6 +29,8 @@ from pathlib import Path
 from .blocklist import Blocklist
 from .config import OUTPUT, load_profile, load_settings
 
+SITES = ["linkedin", "naukri", "hirist", "instahyre"]
+
 
 def _read_jd(path: str) -> str:
     text = sys.stdin.read() if path == "-" else Path(path).read_text(encoding="utf-8")
@@ -102,7 +104,27 @@ def _tracker():
 
 def cmd_login(args) -> None:
     from .browser import login
-    login(args.sites or ["linkedin", "naukri"])
+    login(args.sites or SITES)
+
+
+def cmd_add_job(args) -> None:
+    from .discover import score_pending
+    from .sources.manual import fetch_posting
+
+    settings, profile = load_settings(), load_profile()
+    t = _tracker()
+    blocklist = Blocklist.from_settings(settings)
+    p = fetch_posting(args.url, company=args.company or "")
+    if hit := blocklist.match(p.company) or next(iter(blocklist.scan_text(p.description)), None):
+        print(f"Not added: matches exclusion list ('{hit}').")
+        return
+    job_id, created = t.add_posting(p, track="manual", query="added by link")
+    t.save_details(job_id, p)
+    print(f"#{job_id} {p.title} @ {p.company} ({p.location or 'location n/a'}) - {'added' if created else 'already tracked'}")
+    if created and not args.no_score:
+        score_pending(t, profile, settings, limit=1)          # newest unscored job = this one
+        row = t.get(job_id)
+        print(f"status: {row['status']} (score {row['score']}) - {row['status_reason']}")
 
 
 def cmd_discover(args) -> None:
@@ -277,11 +299,16 @@ def main() -> None:
 
     from .tracker import STATUSES
     lg = sub.add_parser("login", help="log in once in the persistent Chrome profile")
-    lg.add_argument("--site", dest="sites", action="append", choices=["linkedin", "naukri"],
+    lg.add_argument("--site", dest="sites", action="append", choices=SITES,
                     help="repeatable; default: both")
     lg.set_defaults(func=cmd_login)
+    aj = sub.add_parser("add-job", help="add one job by link (company career page / Ashby / Greenhouse / Lever)")
+    aj.add_argument("url")
+    aj.add_argument("--company", help="company name if the page doesn't make it clear")
+    aj.add_argument("--no-score", action="store_true")
+    aj.set_defaults(func=cmd_add_job)
     d = sub.add_parser("discover", help="search job sites and store new listings")
-    d.add_argument("--source", nargs="+", choices=["linkedin", "naukri"], help="default: discovery.sources")
+    d.add_argument("--source", nargs="+", choices=SITES, help="default: discovery.sources")
     d.add_argument("--max-queries", type=int, help="searches per source this run")
     d.add_argument("--no-details", action="store_true", help="skip fetching full descriptions")
     d.add_argument("--headless", action="store_true", help="hide the Chrome window (Naukri may block this)")
@@ -291,7 +318,7 @@ def main() -> None:
     sc.set_defaults(func=cmd_score)
     j = sub.add_parser("jobs", help="list tracked jobs")
     j.add_argument("--status", choices=STATUSES)
-    j.add_argument("--source", choices=["linkedin", "naukri"])
+    j.add_argument("--source", choices=SITES)
     j.add_argument("--min-score", type=int)
     j.add_argument("--limit", type=int, default=40)
     j.set_defaults(func=cmd_jobs)

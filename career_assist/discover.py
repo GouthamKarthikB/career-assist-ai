@@ -140,18 +140,30 @@ class Pacer:
 
 
 def _open_sources(names, settings, years, stack: ExitStack, headless: bool) -> dict:
+    shared = {}
+
+    def browser():                     # one persistent profile can only be opened once - share it
+        if "ctx" not in shared:
+            from .browser import browser_context
+            shared["ctx"] = stack.enter_context(browser_context(headless=headless))
+        return shared["ctx"]
+
     out = {}
     for name in names:
         if name == "linkedin":
             from .sources.linkedin import LinkedInSource
             out[name] = LinkedInSource(settings)
         elif name == "naukri":
-            from .browser import browser_context
             from .sources.naukri import NaukriSource
-            ctx = stack.enter_context(browser_context(headless=headless))
-            out[name] = NaukriSource(settings, ctx, years)
+            out[name] = NaukriSource(settings, browser(), years)
+        elif name == "hirist":
+            from .sources.hirist import HiristSource
+            out[name] = HiristSource(settings)
+        elif name == "instahyre":
+            from .sources.instahyre import InstahyreSource
+            out[name] = InstahyreSource(settings, years, context_factory=browser)
         else:
-            raise SystemExit(f"unknown source '{name}' (use linkedin or naukri)")
+            raise SystemExit(f"unknown source '{name}' (use linkedin, naukri, hirist or instahyre)")
     return out
 
 
