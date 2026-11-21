@@ -293,11 +293,29 @@ class AnswerBank:
         if re.search(r"on-?site|work from office|wfo|hybrid|in-office|office \d+ days", L):
             return yes if f["willing_onsite"] else no
 
+        # date of birth - only from facts, formatted the way the field asks
+        if re.search(r"date of birth|\bdob\b|birth ?date|^dd[-/]mm[-/]yyyy$|^mm[-/]dd[-/]yyyy$", L):
+            dob = f.get("date_of_birth")
+            if not dob:
+                return None
+            d, m, y = re.split(r"[-/.]", str(dob))
+            if q.kind == "date" or re.search(r"yyyy[-/]mm[-/]dd", L):
+                return f"{y}-{m}-{d}"
+            if re.search(r"mm[-/]dd[-/]yyyy", L):
+                return f"{m}/{d}/{y}"
+            sep = "/" if "/" in L else "-"
+            return f"{d}{sep}{m}{sep}{y}"
+
         # diversity / EEO sections (long consent paragraphs - checked before keyword rules below)
+        prefer_not = ["Prefer not to say", "I don't wish to answer", "I do not wish to answer", "I do not wish",
+                      "Decline", "Prefer not"]
+        if f.get("gender") and (re.search(r"\bgender\b|\bsex\b", L) or
+                                (q.options and re.search(r"equal (employment )?opportunit|monitoring the effectiveness", L)
+                                 and any(re.fullmatch(r"(male|female)", _norm(o)) for o in q.options))):
+            return [f["gender"]] + prefer_not
         if re.search(r"equal (employment )?opportunit|diversity|\beeo\b|monitoring the effectiveness|"
-                     r"gender|race|ethnic|disabilit|veteran|pronoun", L):
-            return ["Prefer not to say", "I don't wish to answer", "I do not wish to answer", "I do not wish",
-                    "Decline", "Prefer not"]
+                     r"gender|race|ethnic|hispanic|latino|disabilit|veteran|pronoun", L):
+            return prefer_not
 
         # eligibility
         if re.search(r"\bsponsor|\bvisa\b", L):

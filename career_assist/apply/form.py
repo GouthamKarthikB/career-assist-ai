@@ -262,4 +262,4 @@ def _choose(container, field: dict, want, prefix: str) -> None:
 
 def _kind(t: str) -> str:
     return {"select": "select", "radio": "radio", "textarea": "textarea", "number": "number",
-            "tel": "tel", "email": "email", "url": "url", "checkbox": "checkbox"}.get(t, "text")
+            "tel": "tel", "email": "email", "url": "url", "checkbox": "checkbox", "date": "date"}.get(t, "text")
