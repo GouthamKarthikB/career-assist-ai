@@ -33,7 +33,7 @@ def runner_script(every_hours: float) -> str:
     ])
 
 
-def install(start: str = "09:00", end: str = "22:00", every_hours: float = 6) -> str:
+def install(start: str = "00:00", end: str = "23:59", every_hours: float = 6) -> str:
     if sys.platform != "win32":
         raise SystemExit("Scheduling is implemented for Windows Task Scheduler only.")
     LOG_DIR.mkdir(parents=True, exist_ok=True)

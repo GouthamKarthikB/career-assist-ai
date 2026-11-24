@@ -162,6 +162,9 @@ def _open_sources(names, settings, years, stack: ExitStack, headless: bool) -> d
         elif name == "instahyre":
             from .sources.instahyre import InstahyreSource
             out[name] = InstahyreSource(settings, years, context_factory=browser)
+        elif name == "careers":
+            from .sources.careers import CareersSource
+            out[name] = CareersSource(settings)
         else:
             raise SystemExit(f"unknown source '{name}' (use linkedin, naukri, hirist or instahyre)")
     return out
@@ -186,7 +189,10 @@ def run_discovery(tracker: Tracker, settings: dict, profile: dict, sources: list
                 log(f"[{name}] skipped: rate-limited earlier, cooling down until {cooldown}")
                 continue
             try:
-                _search_source(name, src, tracker, settings, cfg, years, blocklist, pacer, max_q, totals, log)
+                if hasattr(src, "fetch_all"):          # company career boards: read whole boards once
+                    _ingest_all(name, src, tracker, settings, years, blocklist, totals, log)
+                else:
+                    _search_source(name, src, tracker, settings, cfg, years, blocklist, pacer, max_q, totals, log)
                 if fetch_details:
                     _fetch_details(name, src, tracker, blocklist, pacer, int(cfg["max_details_per_run"]), totals, log)
             except SourceBlocked as e:
@@ -208,6 +214,40 @@ def _cooldown_until(tracker, name: str) -> str:
         return ""
     until = datetime.fromisoformat(last) + timedelta(hours=COOLDOWN_HOURS)
     return until.strftime("%d %b %H:%M") if until > datetime.now() else ""
+
+
+def guess_track(title: str, settings: dict) -> str:
+    """The search track whose titles share the most words with this job title."""
+    words = _title_words(title)
+    best, best_n = "", 0
+    for track, titles in ((settings.get("search") or {}).get("tracks") or {}).items():
+        n = len(words & set().union(*(_title_words(t) for t in titles))) if titles else 0
+        if n > best_n:
+            best, best_n = track, n
+    return best
+
+
+def _ingest_all(name, src, tracker, settings, years, blocklist, totals, log):
+    postings = src.fetch_all(log=log)
+    totals["searched"] += 1
+    totals["found"] += len(postings)
+    for p in postings:
+        status, reason = prefilter(p, blocklist, settings, years)
+        if status == "new" and p.description and (hits := blocklist.scan_text(p.description)):
+            status, reason = "blocked", f"mentions blocklisted company {hits}"
+        if status == "new" and p.description and looks_foreign_only(p.description):
+            status, reason = "skipped", "role appears restricted to another country (e.g. US-only)"
+        job_id, created = tracker.add_posting(p, track=guess_track(p.title, settings), query="career boards",
+                                              status=status, reason=reason)
+        if not created:
+            continue
+        final = tracker.get(job_id)["status"]
+        totals["new"] += final == "new"
+        totals["prefiltered"] += final in ("skipped", "blocked")
+        totals["blocked"] += final == "blocked"
+        totals["duplicates"] += final == "duplicate"
+    tracker.record_search(name, "career boards", "all", len(postings))
+    log(f"[{name}] {len(postings)} openings on company career boards")
 
 
 def _search_source(name, src, tracker, settings, cfg, years, blocklist, pacer, max_q, totals, log):

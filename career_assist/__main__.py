@@ -29,7 +29,8 @@ from pathlib import Path
 from .blocklist import Blocklist
 from .config import OUTPUT, load_profile, load_settings
 
-SITES = ["linkedin", "naukri", "hirist", "instahyre"]
+SITES = ["linkedin", "naukri", "hirist", "instahyre", "careers"]
+LOGIN_SITES = ["linkedin", "naukri", "hirist", "instahyre"]
 
 
 def _read_jd(path: str) -> str:
@@ -104,7 +105,7 @@ def _tracker():
 
 def cmd_login(args) -> None:
     from .browser import login
-    login(args.sites or SITES)
+    login(args.sites or LOGIN_SITES)
 
 
 def cmd_add_job(args) -> None:
@@ -299,7 +300,7 @@ def main() -> None:
 
     from .tracker import STATUSES
     lg = sub.add_parser("login", help="log in once in the persistent Chrome profile")
-    lg.add_argument("--site", dest="sites", action="append", choices=SITES,
+    lg.add_argument("--site", dest="sites", action="append", choices=LOGIN_SITES,
                     help="repeatable; default: both")
     lg.set_defaults(func=cmd_login)
     aj = sub.add_parser("add-job", help="add one job by link (company career page / Ashby / Greenhouse / Lever)")
@@ -351,8 +352,8 @@ def main() -> None:
     au.set_defaults(func=cmd_autopilot)
     sc2 = sub.add_parser("schedule", help="daily Windows scheduled task for the autopilot")
     sc2.add_argument("action", choices=["install", "remove", "status"])
-    sc2.add_argument("--start", default="09:00", help="first hourly check of the day")
-    sc2.add_argument("--end", default="22:00", help="last hourly check of the day")
+    sc2.add_argument("--start", default="00:00", help="first hourly check of the day")
+    sc2.add_argument("--end", default="23:59", help="last hourly check of the day")
     sc2.add_argument("--every", type=float, default=6, help="minimum hours between runs")
     sc2.set_defaults(func=cmd_schedule)
     ou = sub.add_parser("outreach", help="find contacts + draft referral messages for applied jobs")

@@ -26,8 +26,10 @@ ATS = {
     "icims": r"icims\.com",
     "successfactors": r"successfactors|sapsf",
     "taleo": r"taleo\.net",
+    "amazon": r"amazon\.jobs|account\.amazon\.jobs",
+    "microsoft": r"careers\.microsoft\.com",
 }
-NEEDS_ACCOUNT = {"workday", "icims", "successfactors", "taleo"}
+NEEDS_ACCOUNT = {"workday", "icims", "successfactors", "taleo", "amazon", "microsoft"}
 
 _OPEN_FORM = re.compile(r"^(apply( now| for this (job|position|role))?|i'?m interested|submit (your )?application|"
                         r"start (your )?application|apply online)\b", re.I)
@@ -198,6 +200,8 @@ def apply_company(page, job, resume_pdf: str | None, bank: AnswerBank, submit: b
         url = resolve_linkedin_apply_url(page, job)
     if not url:
         return ApplyResult("needs_review", "could not find the company application link")
+    if detect_ats(url) in NEEDS_ACCOUNT:            # known account-only portals: list it for you, no browser
+        return ApplyResult("needs_review", f"apply yourself ({detect_ats(url)} needs your account): {url}")
     page.goto(url, wait_until="domcontentloaded", timeout=45_000)
     page.wait_for_timeout(4000)
     ats = detect_ats(page.url)
