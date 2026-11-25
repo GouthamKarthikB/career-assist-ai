@@ -142,6 +142,10 @@ class AnswerBank:
 
     # ---- public --------------------------------------------------------------------------------
     def answer(self, q: Question) -> str | None:
+        if not re.sub(r"[\s*:?]", "", q.label or ""):      # a question we can't read is never answered
+            if q.required:
+                self.unanswered.append("(unreadable question)")
+            return None
         raw = self._custom(q)
         if raw is None:
             raw = self._rules(q)
@@ -217,7 +221,8 @@ class AnswerBank:
         # postal address - only from facts you add to private/answers.yaml (never invented)
         if re.search(r"postal|pin ?code|zip", L):
             return f.get("postal_code") or None
-        if re.search(r"\b(state|province|region)\b", L) and len(L) < 40 and not re.search(r"please state|statement", L):
+        if re.search(r"\b(state|province|region)\b", L) and len(L) < 40 and \
+                not re.search(r"please state|statement|country", L):
             return f.get("state") or None
         if re.search(r"\baddress\b", L) and not re.search(r"e-?mail|ip address", L):
             return f.get("address") or None
@@ -319,6 +324,11 @@ class AnswerBank:
                     return yes
                 self.flags.add("location_mismatch")    # honest "No" would just waste the application
                 return no
+            # "Are you located in US?" / "Do you reside in the European Union?" - a country, not a city
+            m = re.search(r"\b(?:located|based|reside|residing|live|living)\s+in\s+(?:the\s+)?([a-z .]{2,30}?)\s*[?*.]*$", L)
+            if m and "relocat" not in L:
+                place = m.group(1).strip(" .")
+                return yes if re.fullmatch(r"india|in|bharat", place) else no
             if "relocat" in L:
                 return yes if f["willing_to_relocate"] else no
             if re.search(r"current (city|location)|where are you (based|located)", L):
@@ -370,6 +380,13 @@ class AnswerBank:
             return yes if f["needs_sponsorship"] else no
         if re.search(r"authori[sz]ed|legally (eligible|permitted|allowed)|right to work|work permit", L):
             return yes if f["authorized_india"] else no
+        # export-control screens: "citizen or permanent resident of ONE OR MORE of the countries listed: ..."
+        if re.search(r"citizen", L) and re.search(r"countries (listed|below)|following countries|the countries are", L) \
+                and (q.options or q.kind in ("radio", "select")):
+            cit = str(f.get("citizenship") or "")
+            if re.search(r"india", cit, re.I):
+                return yes if re.search(r"\bindia\b", L) else no
+            return None
         if re.search(r"citizen", L):
             return f.get("citizenship")
         if not q.options and re.search(r"^(name of (your )?)?(college|university|institut(e|ion)|school)"

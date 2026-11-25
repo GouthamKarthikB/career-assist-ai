@@ -10,6 +10,7 @@ Anything unanswerable or unexpected -> needs_review (never guessed).
 """
 from __future__ import annotations
 
+import os
 import re
 from pathlib import Path
 from urllib.parse import urlparse
@@ -120,6 +121,13 @@ def _sign_in_or_create(page, site: str, email: str) -> str | None:
                 return f"account created on {site} - click the verification link Workday emailed you, then it applies"
             else:
                 accounts.record(site, email, "created")
+    if accounts.get(site) and _vis(page.locator(A("verifyPassword"))):    # Create Account form, but we have one
+        if not _click_aid(page, "signInLink", "utilityButtonSignIn"):
+            link = page.get_by_role("button", name=re.compile(r"^sign in$", re.I))
+            if _vis(link):
+                safe_click(link.first)
+                page.wait_for_timeout(2500)
+        _wait_any(page, ["signInSubmitButton", "password"], 15_000)
     if _vis(page.locator(A("email"))) and _vis(page.locator(A("password"))) and not _vis(page.locator(A("verifyPassword"))):
         _fill_aid(page, "email", email)
         _fill_aid(page, "password", pw)
@@ -145,28 +153,78 @@ def _label_of_button(btn) -> str:
             return t || b.getAttribute('aria-label') || '';}""")
     except Exception:
         lab = ""
-    return re.sub(r"\s*(select one|required|\*)\s*", " ", lab, flags=re.I).strip()
+    lab = re.sub(r"\s*(select one|required|\*)\s*", " ", lab, flags=re.I).strip()
+    if lab:
+        return lab
+    try:        # Application Questions: the question is the formField's <label>, or the text block above it
+        lab = btn.evaluate("""b => { const f = b.closest('[data-automation-id^="formField"]');
+            const l = f && (f.querySelector('label') || f.querySelector('legend'));
+            if (l && l.innerText.trim()) return l.innerText;
+            let p = f || b.parentElement;
+            for (let i = 0; i < 3 && p; i++, p = p.parentElement) {
+                const s = p.previousElementSibling; if (s && s.innerText && s.innerText.trim()) return s.innerText; }
+            return ''; }""")
+    except Exception:
+        lab = ""
+    return re.sub(r"\s*(select one|required)\s*", " ", lab or "", flags=re.I).strip()
 
 
 def _fill_dropdowns(page, bank: AnswerBank) -> list[str]:
-    """Workday single-select dropdowns: <button aria-haspopup="listbox"> showing 'Select One'."""
-    missing = []
-    for _ in range(25):
-        todo = [b for b in page.locator('button[aria-haspopup="listbox"]').all()
-                if b.is_visible() and re.fullmatch(r"\s*select one\s*", b.inner_text() or "", re.I)]
-        todo = [b for b in todo if _label_of_button(b) not in missing]
-        if not todo:
+    """Workday single-select dropdowns (<button aria-haspopup="listbox">).
+
+    Every dropdown is answered from the bank - including ones already showing a value, because a
+    saved draft may hold an old answer. If a pre-filled one can't be confirmed, it goes to review.
+    """
+    missing, done = [], set()
+    for _ in range(40):
+        btns = [b for b in page.locator('[data-automation-id^="formField"] button[aria-haspopup="listbox"]').all()
+                if b.is_visible()]                          # form fields only (not the site's header menus)
+        pending = [(i, b) for i, b in enumerate(btns) if i not in done]
+        if not pending:
             break
-        btn = todo[0]
+        i, btn = pending[0]
+        done.add(i)
+        current = (btn.inner_text() or "").strip()
         label = _label_of_button(btn)
+        if current and label.endswith(current):        # aria label = question + current value
+            label = label[: -len(current)].strip()
+        if not label:
+            missing.append(f"(unreadable question, currently '{current}')")
+            continue
+        if not re.fullmatch(r"select one", current, re.I):   # already set: keep it only if it's our answer
+            want = bank._custom(Question(label=label, kind="select")) or bank._rules(Question(label=label, kind="select"))
+            if want and pick_option(want if isinstance(want, list) else [want], [current]):
+                continue
+        in_languages = btn.evaluate("b => !!b.closest('[aria-labelledby^=Languages]')")
         safe_click(btn)
         page.wait_for_timeout(800)
-        opts = [o for o in page.get_by_role("option").all() if o.is_visible()]
+        listbox = page.locator('[role="listbox"]:visible')
+        opts = [o for o in (listbox.last if listbox.count() else page).get_by_role("option").all() if o.is_visible()]
         texts = [o.inner_text().strip() for o in opts]
-        ans = bank.answer(Question(label=label, kind="select", options=texts, required=True))
+        if in_languages and re.fullmatch(r"language", label, re.I):
+            ans = pick_option(["English"], texts)
+        elif in_languages:               # Overall / Reading / Writing / Speaking proficiency in English
+            ans = pick_option(["4 - Fluent", "Fluent", "Native", "Advanced", "Proficient", "Expert"], texts)
+        else:
+            ans = bank.answer(Question(label=label, kind="select", options=texts, required=True))
+        if ans is None and len(texts) >= 10:
+            # long lists (countries) are virtualised: type the wanted value so Workday scrolls to it
+            raw = bank._custom(Question(label=label, kind="select")) or bank._rules(Question(label=label, kind="text"))
+            first = (raw[0] if isinstance(raw, list) else raw) if raw else None
+            if first:
+                page.keyboard.type(str(first)[:12], delay=80)
+                page.wait_for_timeout(1200)
+                opts = [o for o in page.get_by_role("option").all() if o.is_visible()]
+                texts = [o.inner_text().strip() for o in opts]
+                ans = pick_option(raw if isinstance(raw, list) else [raw], texts)
+        if os.environ.get("WD_DEBUG"):
+            print("[workday] dropdown", repr(label[:70]), "now", repr(current), "->", repr(ans))
         if ans is None or ans not in texts:
             page.keyboard.press("Escape")
-            missing.append(label)
+            missing.append(label if re.fullmatch(r"select one", current, re.I) else f"{label} (pre-filled '{current}')")
+            continue
+        if ans == current:
+            page.keyboard.press("Escape")
             continue
         safe_click(opts[texts.index(ans)])
         page.wait_for_timeout(800)
@@ -182,6 +240,8 @@ def _fill_multiselects(page, bank: AnswerBank) -> list[str]:
                 continue
             label = box.evaluate("""e => { const f = e.closest('[data-automation-id^="formField"]');
                 const l = f && f.querySelector('label'); return l ? l.innerText : ''; }""")
+            if "*" not in (label or ""):
+                continue                    # optional pick-lists (Field of Study): leave empty, never guess
             ans = bank.answer(Question(label=label or "How did you hear about us", kind="text", required=True))
             if not ans:
                 missing.append(label)
@@ -206,12 +266,91 @@ def _fill_multiselects(page, bank: AnswerBank) -> list[str]:
     return missing
 
 
+def _panel(page, section: str, i: int):
+    return page.locator(f'[role="group"][aria-labelledby="{section}-{i}-panel"]')
+
+
+def _ensure_panel(page, section: str, i: int):
+    """Panel i of a repeatable section ('Work-Experience', 'Education', 'Languages'), adding it if needed."""
+    panel = _panel(page, section, i)
+    if not _vis(panel):
+        add = page.locator(f'[role="group"][aria-labelledby="{section}-section"] {A("add-button")}')
+        if not _vis(add):
+            return None
+        safe_click(add.first)
+        page.wait_for_timeout(1500)
+        panel = _panel(page, section, i)
+    return panel if _vis(panel) else None
+
+
+def _set_text(panel, field: str, value: str) -> None:
+    box = panel.locator(f'{A("formField-" + field)} input, {A("formField-" + field)} textarea')
+    if value and _vis(box) and not box.first.input_value():
+        box.first.fill(value)
+
+
+def _set_date(panel, field: str, ym: str) -> None:
+    """ym: '2025-05', '2025' or 'present'. Workday date widgets take typed digits."""
+    m = re.match(r"(\d{4})(?:-(\d{1,2}))?", str(ym or ""))
+    if not m:
+        return
+    sec = panel.locator(A("formField-" + field))
+    month, year = sec.locator(A("dateSectionMonth-input")), sec.locator(A("dateSectionYear-input"))
+    def type_into(loc, text):        # inputs sit under a 'display' overlay: focus them directly, then type
+        loc.first.evaluate("e => { e.scrollIntoView({block: 'center'}); e.focus(); }")
+        loc.page.keyboard.type(text, delay=80)
+        loc.page.wait_for_timeout(300)
+
+    if m.group(2) and month.count():
+        type_into(month, f"{int(m.group(2)):02d}")
+    if year.count():
+        type_into(year, m.group(1))
+
+
+def _fill_my_experience(page, profile: dict) -> None:
+    """Work history, education and language exactly as in your profile (never invented)."""
+    if not _vis(page.locator('[role="group"][aria-labelledby^="Work-Experience"], '
+                             '[role="group"][aria-labelledby^="Education"]')):
+        return
+    for i, e in enumerate((profile.get("experience") or [])[:4], start=1):
+        panel = _ensure_panel(page, "Work-Experience", i)
+        if panel is None:
+            break
+        _set_text(panel, "jobTitle", e.get("title", ""))
+        _set_text(panel, "companyName", e.get("company", ""))
+        _set_text(panel, "location", e.get("location", ""))
+        current = str(e.get("end", "")).lower() in ("present", "current", "now", "")
+        box = panel.locator(f'{A("formField-currentlyWorkHere")} input[type="checkbox"]')
+        if current and _vis(box) and not box.first.is_checked():
+            safe_click(box.first)
+            page.wait_for_timeout(600)
+        _set_date(panel, "startDate", e.get("start"))
+        if not current:
+            _set_date(panel, "endDate", e.get("end"))
+        bullets = e.get("bullets") or []
+        _set_text(panel, "roleDescription", "\n".join(f"- {b}" for b in bullets)[:2000])
+    for i, ed in enumerate((profile.get("education") or [])[:2], start=1):
+        panel = _ensure_panel(page, "Education", i)
+        if panel is None:
+            break
+        _set_text(panel, "schoolName", ed.get("institution", ""))
+        _set_date(panel, "firstYearAttended", ed.get("start"))
+        _set_date(panel, "lastYearAttended", ed.get("end"))
+    panel = _panel(page, "Languages", 1)
+    if _vis(panel):
+        box = panel.locator(f'{A("formField-native")} input[type="checkbox"]')
+        if _vis(box) and not box.first.is_checked():
+            safe_click(box.first)                       # English: the language of your degree and work
+            page.wait_for_timeout(600)
+
+
 def _errors(page) -> list[str]:
     out = []
     for e in page.locator(f'{A("errorMessage")}, {A("inputAlert")}, [role="alert"]').all():
         try:
-            if e.is_visible() and e.inner_text().strip():
-                out.append(e.inner_text().strip()[:150])
+            t = e.inner_text().strip() if e.is_visible() else ""
+            if t and not re.search(r"successfully|saved|uploaded", t, re.I):   # alerts also carry success notes
+                out.append(t[:150])
         except Exception:
             continue
     return out
@@ -263,6 +402,7 @@ def apply_workday(page, job, resume_pdf: str | None, bank: AnswerBank, submit: b
         text = _body(page)
         if _DONE.search(text):
             return ApplyResult("applied", f"submitted on {site}", screenshot(page, shots, f"{tag}_applied"))
+        _fill_my_experience(page, bank.profile)
         missing = fill_form(page.locator("body"), bank, resume_pdf, step=step)
         missing += _fill_multiselects(page, bank)
         missing += _fill_dropdowns(page, bank)
