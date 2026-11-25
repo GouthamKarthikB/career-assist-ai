@@ -44,6 +44,29 @@ def _body(page) -> str:
         return ""
 
 
+def _wait_any(page, aids: list[str], timeout_ms: int = 25_000) -> str | None:
+    """Workday renders each step after the page loads; wait until one of these widgets shows."""
+    sel = ", ".join(A(a) for a in aids)
+    try:
+        page.locator(sel).first.wait_for(state="visible", timeout=timeout_ms)
+    except Exception:
+        return None
+    page.wait_for_timeout(1000)
+    for a in aids:
+        if _vis(page.locator(A(a))):
+            return a
+    return None
+
+
+def _dismiss_cookies(page) -> None:
+    for name in (r"^decline$", r"^reject( all)?$", r"^accept( all)?( cookies)?$"):
+        btn = page.get_by_role("button", name=re.compile(name, re.I))
+        if _vis(btn):
+            safe_click(btn.first)
+            page.wait_for_timeout(800)
+            return
+
+
 def _click_aid(page, *aids) -> bool:
     for aid in aids:
         loc = page.locator(A(aid))
@@ -219,6 +242,9 @@ def apply_workday(page, job, resume_pdf: str | None, bank: AnswerBank, submit: b
     used_last = _click_aid(page, "useMyLastApplication")
     if not used_last:
         _click_aid(page, "autofillWithResume", "applyManually")
+    _dismiss_cookies(page)
+    _wait_any(page, ["signInContent", "createAccountLink", "email", "signInSubmitButton",
+                     "pageFooterNextButton", "bottom-navigation-next-button", "file-upload-input-ref"])
 
     reason = _sign_in_or_create(page, site, email)
     if reason:
@@ -233,6 +259,7 @@ def apply_workday(page, job, resume_pdf: str | None, bank: AnswerBank, submit: b
     bank.unanswered, bank.flags = [], set()
     for step in range(MAX_STEPS):
         check_page_health(page)
+        _wait_any(page, ["pageFooterNextButton", "bottom-navigation-next-button"], 20_000)
         text = _body(page)
         if _DONE.search(text):
             return ApplyResult("applied", f"submitted on {site}", screenshot(page, shots, f"{tag}_applied"))

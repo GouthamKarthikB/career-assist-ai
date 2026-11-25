@@ -382,3 +382,13 @@ def test_company_careers_list_picks_this_jobs_apply_button(browser, bank, tmp_pa
     r = apply_company(page2, other, None, bank, False, tmp_path)
     assert r.outcome == "needs_review" and "which Apply button" in r.detail
     assert page2.evaluate("window.opened") is None
+
+
+def test_employer_questions_and_contact_fields(bank):
+    yn = ["Yes", "No"]
+    ask = lambda label, kind="radio", opts=yn: bank.answer(Question(label=label, kind=kind, options=opts, required=True))
+    assert ask("Have you previously been employed by HP? If you are currently employed by HP, use the internal site.") == "No"
+    assert ask("Are you a current or former employee of Initech?", "select") == "No"
+    assert ask("What was your HP email address?", "text", []) is None
+    assert ask("Phone Extension", "text", []) is None
+    assert ask("Phone Device Type", "select", ["Landline", "Mobile"]) == "Mobile"

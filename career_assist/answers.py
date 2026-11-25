@@ -221,13 +221,17 @@ class AnswerBank:
             return f.get("state") or None
         if re.search(r"\baddress\b", L) and not re.search(r"e-?mail|ip address", L):
             return f.get("address") or None
-        if re.search(r"e-?mail|^\S+@\S+\.\S+$", L):          # placeholder like you@example.com
-            return contact.get("email")
+        # "What was your HP email address?" / "former employee email" - not your personal email
+        if re.search(r"e-?mail|^\S+@\S+\.\S+$", L) and not re.search(r"\bwas your\b|previous|former|employee|"
+                                                                      r"manager|referr", L):
+            return contact.get("email")                     # placeholder like you@example.com too
         if re.search(r"country code|phone country", L):
             return ["India (+91)", "+91", "India"]
         if re.search(r"^country\b|country of residence|which country|current country", L):
             return ["India"]
-        if re.search(r"phone|mobile|contact number", L):
+        if re.search(r"(phone|device) type|type of phone", L):
+            return ["Mobile", "Mobile Phone", "Cell", "Cell Phone", "Personal Mobile"]
+        if re.search(r"phone|mobile|contact number", L) and not re.search(r"extension|\bext\b", L):
             digits = re.sub(r"\D", "", str(contact.get("phone") or ""))
             return digits[-10:] if len(digits) >= 10 else None
         if re.search(r"linkedin", L) and not re.search(r"how did you", L):
@@ -237,6 +241,17 @@ class AnswerBank:
         if re.search(r"portfolio|website|personal site", L):
             return contact.get("github") or contact.get("linkedin") or None
 
+        # "Have you (previously / ever) been employed by HP?", "Are you a current or former employee of X?"
+        # - only Yes if X is one of YOUR employers (checked before the generic "currently employed" rule)
+        m = re.search(r"(?:employed\s+(?:by|for|at|with)|worked\s+(?:for|at))\s+([a-z0-9&.\- ]{1,40}?)(?=[?.,*]|\s+(?:before|"
+                      r"previously|in the past|or|and|if)\b|$)|(?:current or former|former|ex-?)\s*employee\s+of\s+"
+                      r"([a-z0-9&.\- ]{2,40}?)(?=[?.,*]|$)", L)
+        if m and (q.kind in ("radio", "select", "checkbox") or q.options):
+            from .blocklist import normalize
+            key = normalize(m.group(1) or m.group(2))
+            employers = [normalize(e.get("company", "")) for e in self.profile.get("experience") or []]
+            mine = key and any(e == key or (min(len(e), len(key)) >= 3 and (e in key or key in e)) for e in employers if e)
+            return yes if mine else no
         # compensation & notice
         if re.search(r"expected (ctc|salary|compensation|pay)|salary expectation|desired (salary|pay|ctc|compensation)|"
                      r"(salary|ctc|compensation|pay)\b.{0,30}\bexpecting|expecting\b.{0,30}\b(salary|ctc|compensation)", L):
