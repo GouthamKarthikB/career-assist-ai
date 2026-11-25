@@ -128,6 +128,7 @@ def run_apply(tracker: Tracker, profile: dict, settings: dict, submit: bool | No
             if i:
                 sleep(random.uniform(*map(float, cfg["delay_seconds"])))
             resume = resumes.get(row["id"])
+            bank.current_job = dict(row)
             label = f"#{row['id']} {row['title'][:40]} @ {row['company'][:25]} [{row['source']}]"
             res["attempted"] += 1
             try:
@@ -178,8 +179,12 @@ def _resume_for(tracker: Tracker, row, profile: dict, cfg: dict, log) -> str | N
         return row["resume_path"]
     # Naukri/Hirist/Instahyre apply with the resume stored on your profile there - no upload
     naukri_native = row["source"] in ("naukri", "hirist", "instahyre") and row["easy_apply"] != 0
-    if not cfg["tailor_resume"] or naukri_native or not row["analysis_json"]:
+    if naukri_native:
         return None                                   # Naukri applies with your Naukri profile resume
+    base = OUTPUT / "base" / "resume.pdf"             # untailored resume: better than uploading nothing
+    base_pdf = str(base) if base.exists() else None
+    if not cfg["tailor_resume"] or not row["analysis_json"]:
+        return base_pdf
     from .matcher import JDAnalysis
     from .tailor import write_tailored_resume
     try:
@@ -187,8 +192,8 @@ def _resume_for(tracker: Tracker, row, profile: dict, cfg: dict, log) -> str | N
                                            JDAnalysis.model_validate(json.loads(row["analysis_json"])),
                                            {"job_id": row["id"], "score": row["score"], "url": row["url"]})
     except Exception as e:
-        log(f"#{row['id']} resume tailoring failed ({e}) - using your LinkedIn default resume")
-        return None
+        log(f"#{row['id']} resume tailoring failed ({str(e)[:80]}) - using your standard resume")
+        return base_pdf
     tracker.set_resume(row["id"], str(pdf))
     return str(pdf)
 

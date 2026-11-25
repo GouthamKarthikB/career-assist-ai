@@ -112,6 +112,7 @@ class AnswerBank:
     def __init__(self, profile: dict, settings: dict, answers: dict | None = None, use_llm: bool = True):
         self.profile = profile
         self.settings = settings
+        self.current_job: dict | None = None     # set by the applier: answers "Applying for" questions
         self.answers = answers if answers is not None else load_answers()
         cand = settings.get("candidate") or {}
         search = settings.get("search") or {}
@@ -242,6 +243,12 @@ class AnswerBank:
             return self._money(f["expected_ctc_lpa"], q)
         if re.search(r"\bctc\b|salary|compensation|\bpackage\b", L) and not re.search(r"expect|desired|hike", L):
             return self._money(f["current_ctc_lpa"], q)
+        # which job ("Applying For", "Position applied for") - the job being applied to
+        if self.current_job and re.search(r"applying for|position (applied|you are applying)|role (applied|you are applying)|"
+                                          r"^(job|position|role)( title)?\s*\*?$|which (position|role|job)", L):
+            title = str(self.current_job.get("title") or "")
+            core = re.split(r"\s[-|(–]\s?|\(|,", title)[0].strip()
+            return [title, core] + [w for w in re.findall(r"[A-Za-z+#.]{3,}", core)]
         # a start DATE ("Date Available", "Earliest start date") - only for immediate joiners: today
         if re.search(r"date available|available (start )?date|(earliest |possible )?(start|joining) date|"
                      r"date (you can|of) (join|start)|availability date", L) and f["notice_days"] == 0:
