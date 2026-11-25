@@ -111,6 +111,7 @@ def pick_option(answer: str | list[str], options: list[str]) -> str | None:
 class AnswerBank:
     def __init__(self, profile: dict, settings: dict, answers: dict | None = None, use_llm: bool = True):
         self.profile = profile
+        self.settings = settings
         self.answers = answers if answers is not None else load_answers()
         cand = settings.get("candidate") or {}
         search = settings.get("search") or {}

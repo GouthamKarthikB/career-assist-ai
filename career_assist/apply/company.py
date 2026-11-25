@@ -200,6 +200,9 @@ def apply_company(page, job, resume_pdf: str | None, bank: AnswerBank, submit: b
         url = resolve_linkedin_apply_url(page, job)
     if not url:
         return ApplyResult("needs_review", "could not find the company application link")
+    if detect_ats(url) == "workday" and bank.settings.get("apply", {}).get("portal_accounts"):
+        from .workday import apply_workday               # signs in / creates your account, then applies
+        return apply_workday(page, job, resume_pdf, bank, submit, shots)
     if detect_ats(url) in NEEDS_ACCOUNT:            # known account-only portals: list it for you, no browser
         return ApplyResult("needs_review", f"apply yourself ({detect_ats(url)} needs your account): {url}")
     page.goto(url, wait_until="domcontentloaded", timeout=45_000)
