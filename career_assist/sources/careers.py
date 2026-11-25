@@ -541,6 +541,12 @@ class CareersSource:
         return []                                   # discovery calls fetch_all() instead
 
     def details(self, p: JobPosting) -> JobPosting:
+        try:
+            return self._details(p)
+        except SourceBlocked as e:      # one company's rate limit must not pause all ~80 boards for a day
+            raise RuntimeError(str(e)) from e
+
+    def _details(self, p: JobPosting) -> JobPosting:
         kind, _, rest = p.external_id.partition(":")
         if kind == "sr":
             token, pid = rest.rsplit(":", 1)
