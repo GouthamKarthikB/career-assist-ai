@@ -314,15 +314,39 @@ def _fetch_details(name, src, tracker, blocklist, pacer, limit, totals, log):
             totals["blocked"] += 1
 
 
+def profile_skills(profile: dict) -> list[str]:
+    out = []
+    for v in (profile.get("skills") or {}).values():
+        for x in (v if isinstance(v, list) else str(v).split(",")):
+            x = str(x).strip().lower()
+            if len(x) >= 2 and x not in out:
+                out.append(x)
+    return out
+
+
+def prefit(row, profile: dict) -> float:
+    """Cheap, LLM-free estimate of fit: share of the profile's skills the job text mentions, plus a
+    bonus for title words of your tracks. Only used to ORDER the scoring queue."""
+    text = f"{row['title']} {row['description'] or ''}".lower()
+    skills = profile_skills(profile)
+    hits = sum(1 for s in skills if re.search(rf"(?<![a-z0-9]){re.escape(s)}(?![a-z0-9])", text))
+    title_bonus = 3 if re.search(r"\b(sde\d?|software|developer|engineer)\b", row["title"].lower()) else 0
+    top_company = 6 if row["source"] == "careers" else 0       # big companies' own boards go first
+    return hits + title_bonus + top_company
+
+
 def score_pending(tracker: Tracker, profile: dict, settings: dict, limit: int = 20, log=print,
-                  sleep=time.sleep) -> dict:
+                  sleep=time.sleep, prioritize: bool = True) -> dict:
     """Run the Gemini JD analysis + deterministic score on discovered jobs that have a description."""
     import json
 
     from .evaluate import evaluate
 
     delay = float((settings.get("scoring") or {}).get("delay_seconds", 7))
-    rows = tracker.needing_score(limit)
+    if prioritize:      # the free LLM quota is small: spend it on the likeliest matches first
+        rows = sorted(tracker.needing_score(1000), key=lambda r: -prefit(r, profile))[:limit]
+    else:
+        rows = tracker.needing_score(limit)
     counts = {"shortlisted": 0, "skipped": 0, "blocked": 0, "failed": 0}
     failures_in_row = 0
     first = True

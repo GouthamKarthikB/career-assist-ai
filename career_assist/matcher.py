@@ -33,7 +33,14 @@ candidate's verified profile. Rules:
 - Do NOT accept generalisations (Docker does not imply Kubernetes; MySQL does not imply PostgreSQL;
   OpenAI API usage does not imply model fine-tuning).
 - Every required skill must appear in exactly one of matched_required / missing_required.
-- Keep skill names short (1-4 words)."""
+- Keep skill names short (1-4 words).
+- List only concrete, checkable skills (languages, frameworks, tools, platforms, domains). Do NOT list
+  generic fundamentals or soft skills as skills: data structures, algorithms, problem solving, OOP,
+  CS fundamentals, communication, teamwork, ownership, SDLC, Agile/Scrum, debugging, code review,
+  Git/version control, "strong coding skills". Every engineer is assumed to have these.
+- When the JD accepts alternatives ("Java, C++ or Python", "React or Angular", "any cloud: AWS/GCP/Azure"),
+  record ONE combined skill (e.g. "Java/C++/Python") and count it matched if the profile evidences any one.
+- Mark a skill nice-to-have (not required) when the JD says preferred, plus, bonus, good to have, exposure to."""
 
 
 def analyze_jd(jd_text: str, profile: dict) -> JDAnalysis:

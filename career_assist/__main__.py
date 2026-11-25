@@ -123,7 +123,7 @@ def cmd_add_job(args) -> None:
     t.save_details(job_id, p)
     print(f"#{job_id} {p.title} @ {p.company} ({p.location or 'location n/a'}) - {'added' if created else 'already tracked'}")
     if created and not args.no_score:
-        score_pending(t, profile, settings, limit=1)          # newest unscored job = this one
+        score_pending(t, profile, settings, limit=1, prioritize=False)   # newest unscored job = this one
         row = t.get(job_id)
         print(f"status: {row['status']} (score {row['score']}) - {row['status_reason']}")
 

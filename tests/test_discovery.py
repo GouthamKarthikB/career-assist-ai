@@ -233,3 +233,13 @@ def test_rate_limit_cooldown():
     assert _cooldown_until(t, "linkedin") == ""
     t.log_event(None, "ratelimit:linkedin", "HTTP 429")
     assert _cooldown_until(t, "linkedin") != ""
+
+
+def test_prefit_orders_by_skill_overlap_and_top_companies():
+    from career_assist.discover import prefit
+    profile = {"skills": {"Backend": ["Python", "Django"], "Frontend": ["React"]}}
+    strong = {"title": "Software Engineer", "description": "Python, Django and React", "source": "naukri"}
+    weak = {"title": "Sales Manager", "description": "B2B sales", "source": "naukri"}
+    big = {"title": "SDE2 - Full Stack", "description": "React", "source": "careers"}
+    assert prefit(strong, profile) > prefit(weak, profile)
+    assert prefit(big, profile) > prefit(strong, profile) - 3
