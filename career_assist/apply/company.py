@@ -28,8 +28,15 @@ ATS = {
     "taleo": r"taleo\.net",
     "amazon": r"amazon\.jobs|account\.amazon\.jobs",
     "microsoft": r"careers\.microsoft\.com",
+    "eightfold": r"eightfold\.ai",
+    "oracle": r"oraclecloud\.com|enterpriseplatform\.dell\.com",
+    "google": r"google\.com/about/careers",
+    "goldman": r"higher\.gs\.com",
+    "ibm": r"careers\.ibm\.com|ibm\.com/careers",
+    "apple": r"jobs\.apple\.com",
 }
-NEEDS_ACCOUNT = {"workday", "icims", "successfactors", "taleo", "amazon", "microsoft"}
+NEEDS_ACCOUNT = {"workday", "icims", "successfactors", "taleo", "amazon", "microsoft", "eightfold", "oracle",
+                 "google", "goldman", "ibm", "apple"}
 
 _OPEN_FORM = re.compile(r"^(apply( now| for this (job|position|role))?|i'?m interested|submit (your )?application|"
                         r"start (your )?application|apply online)\b", re.I)
