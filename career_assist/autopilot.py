@@ -132,7 +132,8 @@ def run_apply(tracker: Tracker, profile: dict, settings: dict, submit: bool | No
             label = f"#{row['id']} {row['title'][:40]} @ {row['company'][:25]} [{row['source']}]"
             res["attempted"] += 1
             try:
-                kind = "company" if row["easy_apply"] == 0 else row["source"]
+                # in-platform apply only on job boards; career-site and manual jobs go to the company applier
+                kind = row["source"] if row["easy_apply"] != 0 and row["source"] in appliers else "company"
                 r = appliers[kind](page, row, resume, bank, submit, shots)
             except AccountWarning as e:
                 res["stopped"] = f"security check on {row['source']}: {e} - all automation stopped"

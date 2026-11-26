@@ -392,3 +392,22 @@ def test_employer_questions_and_contact_fields(bank):
     assert ask("What was your HP email address?", "text", []) is None
     assert ask("Phone Extension", "text", []) is None
     assert ask("Phone Device Type", "select", ["Landline", "Mobile"]) == "Mobile"
+
+
+def test_career_site_jobs_go_to_company_applier(tmp_path, monkeypatch):
+    from career_assist.apply import ApplyResult
+    monkeypatch.setattr("career_assist.answers.PENDING_FILE", tmp_path / "pending.yaml")
+    t = Tracker(":memory:")
+    jid, _ = t.add_posting(JobPosting(source="careers", external_id="c1", url="u", title="Software Engineer",
+                                      company="Acme", description="Python role", easy_apply=True))
+    t.save_evaluation(jid, status="shortlisted", reason="", score=90, verdict="APPLY", salary_ok=True, analysis=None)
+    t.set_status(jid, "approved")
+    seen = []
+
+    class Ctx:
+        pages = [object()]
+    settings = {**SETTINGS, "apply": {**SETTINGS["apply"], "sources": ["careers"], "company_sites": True}}
+    res = run_apply(t, PROFILE, settings, submit=True, context=Ctx(), sleep=lambda s: None, log=lambda *a: None,
+              appliers={"company": lambda *a: seen.append("company") or ApplyResult("applied", "ok")})
+    assert seen == ["company"], res
+    assert t.get(jid)["status"] == "applied", (t.get(jid)["status"], t.get(jid)["notes"])
