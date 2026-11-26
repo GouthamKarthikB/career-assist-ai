@@ -199,10 +199,13 @@ def _fill_dropdowns(page, bank: AnswerBank) -> list[str]:
             if want and pick_option(want if isinstance(want, list) else [want], [current]):
                 continue
         in_languages = btn.evaluate("b => !!b.closest('[aria-labelledby^=Languages]')")
+        page.keyboard.press("Escape")               # close any pick-list still open (phone country code)
+        page.wait_for_timeout(300)
         safe_click(btn)
-        page.wait_for_timeout(800)
-        listbox = page.locator('[role="listbox"]:visible')
-        opts = [o for o in (listbox.last if listbox.count() else page).get_by_role("option").all() if o.is_visible()]
+        page.wait_for_timeout(1000)
+        own = btn.get_attribute("aria-controls")
+        listbox = page.locator(f'[id="{own}"]') if own and page.locator(f'[id="{own}"]').count()             else page.locator('[role="listbox"]:visible').last
+        opts = [o for o in (listbox if listbox.count() else page).get_by_role("option").all() if o.is_visible()]
         texts = [o.inner_text().strip() for o in opts]
         if in_languages and re.fullmatch(r"language", label, re.I):
             ans = pick_option(["English"], texts)
@@ -221,10 +224,13 @@ def _fill_dropdowns(page, bank: AnswerBank) -> list[str]:
                 texts = [o.inner_text().strip() for o in opts]
                 ans = pick_option(raw if isinstance(raw, list) else [raw], texts)
         if os.environ.get("WD_DEBUG"):
-            print("[workday] dropdown", repr(label if "personal data" in label else label[:70]), "now", repr(current), "->", repr(ans), "" if ans else texts)
+            print("[workday] dropdown", ascii(label if "personal data" in label else label[:70]), "now", ascii(current), "->", ascii(ans), "" if ans else ascii(texts[:40]))
         if ans is None or ans not in texts:
             page.keyboard.press("Escape")
-            missing.append(label if re.fullmatch(r"select one", current, re.I) else f"{label} (pre-filled '{current}')")
+            required = btn.evaluate("""b => { const f = b.closest('[data-automation-id^="formField"]');
+                return !!(f && (f.querySelector('abbr') || f.querySelector('[aria-required="true"]'))); }""")
+            if required or not re.fullmatch(r"select one", current, re.I):    # optional & empty: leave it
+                missing.append(label if re.fullmatch(r"select one", current, re.I) else f"{label} (pre-filled '{current}')")
             continue
         if ans == current:
             page.keyboard.press("Escape")
@@ -234,29 +240,75 @@ def _fill_dropdowns(page, bank: AnswerBank) -> list[str]:
     return missing
 
 
+def _remove_selected(page, item) -> bool:
+    """Remove a chosen entry from a Workday pick-list (its small x)."""
+    for sel in (A("DELETE_charm"), '[aria-label*="emove" i]', '[aria-label*="elete" i]', '[role="button"]', 'svg'):
+        x = item.locator(sel)
+        if x.count():
+            try:
+                safe_click(x.first)
+                page.wait_for_timeout(1000)
+                if not item.is_visible():
+                    return True
+            except Exception:
+                continue
+    return False
+
+
 def _fill_multiselects(page, bank: AnswerBank) -> list[str]:
     """Searchable prompts such as 'How Did You Hear About Us?'."""
     missing = []
     for box in page.locator(A("multiselectInputContainer")).all():
         try:
-            if not box.is_visible() or box.locator(A("selectedItem")).count():
+            if not box.is_visible():
                 continue
             label = box.evaluate("""e => { const f = e.closest('[data-automation-id^="formField"]');
                 const l = f && f.querySelector('label'); return l ? l.innerText : ''; }""")
+            selected = box.locator(A("selectedItem"))
+            if selected.count():
+                # a saved draft: keep the pick only if it is one of our answers (or Workday's "Other");
+                # otherwise remove it - an earlier attempt once saved "Arabic" as Field of Study
+                cur = selected.first.inner_text().strip()
+                want = bank._custom(Question(label=label, kind="text")) or bank._rules(Question(label=label, kind="text"))
+                if not want or pick_option((want if isinstance(want, list) else [want]) + ["Other"], [cur]):
+                    continue
+                if not _remove_selected(page, selected.first):
+                    missing.append(f"{label} (saved '{cur}', could not change it)")
+                    continue
             if "*" not in (label or ""):
-                continue                    # optional pick-lists (Field of Study): leave empty, never guess
+                continue                    # optional pick-lists: leave empty, never guess
             ans = bank.answer(Question(label=label or "How did you hear about us", kind="text", required=True))
             if not ans:
                 missing.append(label)
                 continue
+            raw = bank._custom(Question(label=label, kind="text")) or bank._rules(Question(label=label, kind="text"))
+            answers = list(raw) if isinstance(raw, list) else [ans] if isinstance(ans, str) else list(ans)
+            heard = bool(re.search(r"hear about|source|referr", label, re.I))
             inp = box.locator("input").first
-            inp.click()
-            inp.fill(ans.split()[0])
-            page.keyboard.press("Enter")
-            page.wait_for_timeout(1500)
-            opts = [o for o in page.locator(A("promptOption")).all() if o.is_visible()]
-            texts = [o.inner_text().strip() for o in opts]
-            choice = pick_option([ans, "LinkedIn", "Job Board", "Company Website", "Other"], texts)
+            if heard:
+                queries = [answers[0].split()[0]]
+                prefs = answers + ["LinkedIn", "Job Board", "Company Website", "Other"]
+            else:
+                # school / field of study: search your own value (full, then shorter), then Workday's own
+                # "Other" entry - never a different school or subject
+                # ("Other" sits at the top of every list, so it is only tried after all real searches fail)
+                queries = list(dict.fromkeys([" ".join(a.split()[:2]) for a in answers] + [answers[0].split()[0]]))[:6]
+                prefs = answers
+            choice, opts, texts = None, [], []
+            for q, accept in [(q, prefs) for q in queries] + [("Other", ["Other"])]:
+                page.keyboard.press("Escape")
+                inp.evaluate("e => { e.scrollIntoView({block: 'center'}); e.focus(); }")
+                inp.fill(q)
+                page.keyboard.press("Enter")
+                page.wait_for_timeout(2000)
+                opts = [o for o in page.locator(A("promptOption")).all() if o.is_visible()]
+                texts = [o.inner_text().strip() for o in opts]
+                if choice := pick_option(accept, texts):
+                    break
+                if heard:
+                    break
+            if os.environ.get("WD_DEBUG"):
+                print("[workday] prompt", ascii(label[:60]), "->", ascii(choice), "" if choice else ascii(texts[:15]))
             if choice is None:
                 page.keyboard.press("Escape")
                 missing.append(label)
@@ -308,6 +360,10 @@ def _set_date(panel, field: str, ym: str) -> None:
         type_into(month, f"{int(m.group(2)):02d}")
     if year.count():
         type_into(year, m.group(1))
+
+
+_EXPERIENCE_GROUPS = ('[role="group"][aria-labelledby^="Work-Experience"], '
+                      '[role="group"][aria-labelledby^="Education"]')
 
 
 def _fill_my_experience(page, profile: dict) -> None:
@@ -424,7 +480,8 @@ def apply_workday(page, job, resume_pdf: str | None, bank: AnswerBank, submit: b
             return ApplyResult("applied", f"submitted on {site}", screenshot(page, shots, f"{tag}_applied"))
         _fill_my_experience(page, bank.profile)
         _one_resume(page, resume_pdf)
-        missing = fill_form(page.locator("body"), bank, None, step=step, refill=True)   # drafts re-checked
+        missing = fill_form(page.locator("body"), bank, None, step=step, refill=True,   # drafts re-checked
+                            skip_within=_EXPERIENCE_GROUPS)        # work history: profile only, above
         missing += _fill_multiselects(page, bank)
         missing += _fill_dropdowns(page, bank)
         if "location_mismatch" in bank.flags:

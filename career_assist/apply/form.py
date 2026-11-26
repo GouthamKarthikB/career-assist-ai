@@ -128,8 +128,9 @@ _RESUME = re.compile(r"resume|cv|curriculum", re.I)
 
 
 def fill_form(container, bank: AnswerBank, resume_pdf: str | None = None, step: int = 0,
-              uncheck: re.Pattern | None = None, refill: bool = False) -> list[str]:
-    """Fill every empty field in `container`. Returns the labels of required fields left unanswered."""
+              uncheck: re.Pattern | None = None, refill: bool = False, skip_within: str | None = None) -> list[str]:
+    """Fill every empty field in `container`. Returns the labels of required fields left unanswered.
+    `skip_within`: CSS selector of sections filled elsewhere (Workday work history) - never touched here."""
     if not hasattr(container, "element_handle"):      # a Page was passed
         container = container.locator("body")
     missing: list[str] = []
@@ -145,6 +146,10 @@ def fill_form(container, bank: AnswerBank, resume_pdf: str | None = None, step: 
         loc = container.locator(f'[data-ca="{f["id"]}"]')
         kind, label = f["type"], f["label"] or ""
         try:
+            if skip_within and container.evaluate(
+                    "(r, [id, s]) => { const e = r.querySelector(`[data-ca=\"${id}\"]`); return !!(e && e.closest(s)); }",
+                    [f["id"], skip_within]):
+                continue
             if kind == "file":
                 if resume_pdf and (_RESUME.search(label) or "pdf" in f.get("accept", "") or not f.get("accept")):
                     loc.set_input_files(resume_pdf)
@@ -166,6 +171,9 @@ def fill_form(container, bank: AnswerBank, resume_pdf: str | None = None, step: 
                         bank.use_llm = llm
                     if want and want.strip() != str(f["value"]).strip():
                         loc.fill(want)
+                    elif want is None and not f["required"] and re.search(r"address line\s*[2-9]", label, re.I) \
+                            and str(f["value"]).strip() == str(bank.facts.get("address") or "").strip():
+                        loc.fill("")                  # an older draft repeated the whole address here
                 continue
             hint = f.get("hint") or ""
             qlabel = label

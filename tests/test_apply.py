@@ -411,3 +411,19 @@ def test_career_site_jobs_go_to_company_applier(tmp_path, monkeypatch):
               appliers={"company": lambda *a: seen.append("company") or ApplyResult("applied", "ok")})
     assert seen == ["company"], res
     assert t.get(jid)["status"] == "applied", (t.get(jid)["status"], t.get(jid)["notes"])
+
+
+def test_address_city_and_accented_state():
+    b = AnswerBank(PROFILE, SETTINGS, answers={"facts": {"address": "1 Main Rd", "state": "Karnataka"}}, use_llm=False)
+    ask = lambda label: b.answer(Question(label=label, kind="text", required=False))   # noqa: E731
+    assert ask("Address Line 1") == "1 Main Rd"
+    assert ask("Address Line 2") is None and ask("Address Line 3") is None     # never repeat the address
+    assert ask("City") == "Bangalore"                                          # a plain City box: city only
+    assert pick_option("Karnataka", ["Kerala", "Karnātaka", "Goa"]) == "Karnātaka"
+
+
+def test_short_answers_never_match_a_word_prefix():
+    opts = ["Below Upper-Secondary Education (ISCED 0-2)", "Upper-Secondary Education",
+            "Bachelor's Degree or Equivalent (ISCED 6)", "Master's Degree or Equivalent"]
+    assert pick_option(["B.E", "BE", "Bachelor of Engineering", "Bachelor's", "Bachelor"], opts) == opts[2]
+    assert pick_option("Immediate", ["Immediately", "30 days"]) == "Immediately"

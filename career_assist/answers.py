@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import math
 import re
+import unicodedata
 from dataclasses import dataclass, field
 
 import yaml
@@ -54,7 +55,9 @@ def _city(name: str) -> str:
 
 
 def _norm(s: str) -> str:
-    return re.sub(r"\s+", " ", (s or "").lower()).strip()
+    # accents ignored: Workday lists "Karnātaka", our answer is "Karnataka"
+    s = "".join(c for c in unicodedata.normalize("NFKD", s or "") if not unicodedata.combining(c))
+    return re.sub(r"\s+", " ", s.lower()).strip()
 
 
 def _num(x: float) -> str:
@@ -103,7 +106,8 @@ def pick_option(answer: str | list[str], options: list[str]) -> str | None:
             if n == p:
                 return o
         for o, n in opts:
-            if n.startswith(p) or re.search(rf"(?<![a-z0-9]){re.escape(p)}(?![a-z0-9])", n):
+            # a bare prefix only for longer answers: "BE" must never pick "Below Upper-Secondary"
+            if (len(p) >= 4 and n.startswith(p)) or re.search(rf"(?<![a-z0-9]){re.escape(p)}(?![a-z0-9])", n):
                 return o
     return None
 
@@ -225,6 +229,8 @@ class AnswerBank:
                 not re.search(r"please state|statement|country", L):
             return f.get("state") or None
         if re.search(r"\baddress\b", L) and not re.search(r"e-?mail|ip address", L):
+            if re.search(r"line\s*[2-9]", L):          # the whole address goes in line 1; don't repeat it
+                return None
             return f.get("address") or None
         # "What was your HP email address?" / "former employee email" - not your personal email
         if re.search(r"e-?mail|^\S+@\S+\.\S+$", L) and not re.search(r"\bwas your\b|previous|former|employee|"
@@ -267,7 +273,8 @@ class AnswerBank:
             return self._money(f["current_ctc_lpa"], q)
         # which job ("Applying For", "Position applied for") - the job being applied to
         if self.current_job and re.search(r"applying for|position (applied|you are applying)|role (applied|you are applying)|"
-                                          r"^(job|position|role)( title)?\s*\*?$|which (position|role|job)", L):
+                                          r"^(position|role)\s*\*?$|which (position|role|job)", L):
+            # a plain "Job Title" box is YOUR title (work history), never the job you're applying to
             title = str(self.current_job.get("title") or "")
             core = re.split(r"\s[-|(–]\s?|\(|,", title)[0].strip()
             return [title, core] + [w for w in re.findall(r"[A-Za-z+#.]{3,}", core)]
@@ -337,6 +344,8 @@ class AnswerBank:
             if re.search(r"current (city|location)|where are you (based|located)", L):
                 return self._city_answer()
             return yes if f["willing_to_relocate"] else no
+        if re.fullmatch(r"(current |home )?(city|town)\s*\*?", L.strip()):   # a plain City box: just the city
+            return self._city_answer()[-1]
         if re.search(r"current (city|location)|where are you (based|located)|^city\b|^location\b", L):
             return self._city_answer()
         if re.search(r"on-?site|work from office|wfo|hybrid|in-office|office \d+ days", L):
@@ -395,6 +404,15 @@ class AnswerBank:
         if not q.options and re.search(r"^(name of (your )?)?(college|university|institut(e|ion)|school)"
                                        r"(\s*(/|or)\s*(college|university|institute))?\s*(name)?\s*\*?$", L):
             return (self.profile.get("education") or [{}])[0].get("institution") or None
+        # field of study / major: the part of your degree after the dash ("B.E. - AI & ML")
+        if re.search(r"^(field of study|major|speciali[sz]ation|discipline|branch)\b", L):
+            edu = (self.profile.get("education") or [{}])[0].get("degree", "")
+            field = re.split(r"\s[-–]\s|\bin\b", edu, maxsplit=1)[-1].strip() if re.search(r"\s[-–]\s|\bin\b", edu) else ""
+            if not field:
+                return None
+            words = re.findall(r"[A-Za-z]+", field)
+            return [field, field.replace("&", "and"), " ".join(words[:2])] + \
+                (["Artificial Intelligence", "Machine Learning"] if re.search(r"artificial|machine learning", field, re.I) else [])
         if re.search(r"type of degree|which degree|highest (degree|qualification|education)|"
                      r"education(al)? (level|qualification)|^qualification|^degree", L):
             edu = (self.profile.get("education") or [{}])[0].get("degree", "")
