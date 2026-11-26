@@ -203,6 +203,8 @@ def _captcha_challenge(page) -> bool:
 def apply_company(page, job, resume_pdf: str | None, bank: AnswerBank, submit: bool, shots: Path,
                   wait=lambda ms: None) -> ApplyResult:
     url = job["apply_url"] or ""
+    if not url and job["source"] in ("careers", "manual"):
+        url = job["url"] or ""                     # the company's own job page is where you apply
     if not url and job["source"] == "linkedin":
         url = resolve_linkedin_apply_url(page, job)
     if not url:
