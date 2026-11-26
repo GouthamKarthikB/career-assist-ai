@@ -68,6 +68,10 @@ def is_relevant_title(title: str, settings: dict) -> bool:
     # Generic SDE / software engineer titles are your core role - let the JD scoring decide.
     if "sde" in tw or ("software" in tw and tw & {"engineer", "developer", "development", "engineering"}):
         return True
+    # web / app / platform engineers are your kind of role too (scoring decides). Widened 2026-11-27.
+    if "engineer" in tw and tw & {"web", "application", "applications", "backend", "frontend", "platform",
+                                  "product", "founding", "api", "applied", "forward"}:
+        return True
     return not words or bool(tw & words)
 
 
@@ -332,7 +336,16 @@ def prefit(row, profile: dict) -> float:
     hits = sum(1 for s in skills if re.search(rf"(?<![a-z0-9]){re.escape(s)}(?![a-z0-9])", text))
     title_bonus = 3 if re.search(r"\b(sde\d?|software|developer|engineer)\b", row["title"].lower()) else 0
     top_company = 6 if row["source"] == "careers" else 0       # big companies' own boards go first
-    return hits + title_bonus + top_company
+    ai = 10 if is_ai_title(row["title"]) else 0                 # user's focus (2026-11-27): AI roles first
+    return hits + title_bonus + top_company + ai
+
+
+_AI_TITLE = re.compile(r"(?<![a-z])(ai|ml|llm|genai|gen ai|nlp|mlops|llmops|machine learning|artificial intelligence|"
+                       r"generative|deep learning|data scien\w*|computer vision|agentic|applied scientist)(?![a-z])", re.I)
+
+
+def is_ai_title(title: str) -> bool:
+    return bool(_AI_TITLE.search(title or ""))
 
 
 def score_pending(tracker: Tracker, profile: dict, settings: dict, limit: int = 20, log=print,

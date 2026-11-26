@@ -295,7 +295,11 @@ def _fill_multiselects(page, bank: AnswerBank) -> list[str]:
                 queries = list(dict.fromkeys([" ".join(a.split()[:2]) for a in answers] + [answers[0].split()[0]]))[:6]
                 prefs = answers
             choice, opts, texts = None, [], []
-            for q, accept in [(q, prefs) for q in queries] + [("Other", ["Other"])]:
+            stages = [(q, prefs) for q in queries] + [("Other", ["Other"])]
+            uni = ((bank.profile.get("education") or [{}])[0].get("university") or "").strip()
+            if uni and not heard and re.search(r"school|university|college|institut", label, re.I):
+                stages.append((" ".join(uni.split()[:2]), [uni]))   # no college, no "Other": the awarding university
+            for q, accept in stages:
                 page.keyboard.press("Escape")
                 inp.evaluate("e => { e.scrollIntoView({block: 'center'}); e.focus(); }")
                 inp.fill(q)
@@ -403,6 +407,41 @@ def _fill_my_experience(page, profile: dict) -> None:
             page.wait_for_timeout(600)
 
 
+_START_DATE = re.compile(r"earliest (date|start)|start date|date (you )?(can|could) (start|join)|available (to start|start date)|"
+                         r"availability date|joining date", re.I)
+
+
+def _fill_question_dates(page) -> list[str]:
+    """Workday month/day/year boxes outside work history. Only start/availability dates are answered
+    (today: you can join immediately); any other required date is reported, never guessed."""
+    from datetime import date
+    missing = []
+    for f in page.locator('[data-automation-id^="formField"]').all():
+        try:
+            if not f.is_visible() or not f.locator(A("dateSectionMonth-input")).count():
+                continue
+            if f.evaluate(f"e => !!e.closest({_EXPERIENCE_GROUPS!r})"):
+                continue
+            cap = f.locator("legend, label").first           # questionnaires put the question in a <legend>
+            label = cap.inner_text().strip() if cap.count() else (f.inner_text().strip().splitlines() or [""])[0]
+            if not _START_DATE.search(label):
+                if "*" in label:
+                    missing.append(label)
+                continue
+            today = date.today()
+            for sec, text in (("dateSectionMonth-input", f"{today.month:02d}"), ("dateSectionDay-input", f"{today.day:02d}"),
+                              ("dateSectionYear-input", str(today.year))):
+                loc = f.locator(A(sec))
+                if loc.count():
+                    loc.first.evaluate("e => { e.scrollIntoView({block: 'center'}); e.focus(); }")
+                    page.keyboard.press("Control+A")
+                    page.keyboard.type(text, delay=80)
+                    page.wait_for_timeout(300)
+        except Exception as e:
+            missing.append(f"date ({str(e).splitlines()[0][:60]})")
+    return missing
+
+
 def _one_resume(page, resume_pdf: str | None) -> None:
     """Exactly one resume attached: upload if none, delete duplicates left by earlier attempts."""
     upload = page.locator(A("file-upload-input-ref"))
@@ -481,9 +520,14 @@ def apply_workday(page, job, resume_pdf: str | None, bank: AnswerBank, submit: b
         _fill_my_experience(page, bank.profile)
         _one_resume(page, resume_pdf)
         missing = fill_form(page.locator("body"), bank, None, step=step, refill=True,   # drafts re-checked
-                            skip_within=_EXPERIENCE_GROUPS)        # work history: profile only, above
+                            skip_within=_EXPERIENCE_GROUPS + ', [data-automation-id^="dateSection"]')
+        missing += _fill_question_dates(page)            # month/day/year boxes: start date = today
         missing += _fill_multiselects(page, bank)
-        missing += _fill_dropdowns(page, bank)
+        dd = _fill_dropdowns(page, bank)
+        if dd:                                           # a pick sometimes doesn't stick on the first pass
+            page.wait_for_timeout(1500)
+            dd = _fill_dropdowns(page, bank)
+        missing += dd
         if "location_mismatch" in bank.flags:
             return ApplyResult("skipped", "asks about a location outside your preferred cities",
                                screenshot(page, shots, f"{tag}_location"))

@@ -13,7 +13,7 @@ import random
 import re
 import time
 import urllib.parse
-from datetime import datetime
+from datetime import date, datetime
 
 from pydantic import BaseModel, Field
 
@@ -22,7 +22,8 @@ from .profile_text import profile_as_text
 from .tracker import Tracker
 
 DEFAULTS = {"enabled": True, "auto_send": False, "contacts_per_job": 2, "jobs_per_run": 5,
-            "delay_seconds": [40, 120], "send_without_note": False}
+            "delay_seconds": [40, 120], "send_without_note": False,
+            "follow_up": True, "messages_per_day": 10}
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS contacts (
@@ -33,7 +34,7 @@ CREATE TABLE IF NOT EXISTS contacts (
     profile_url TEXT NOT NULL,
     kind        TEXT NOT NULL DEFAULT '',          -- recruiter | engineer
     degree      TEXT NOT NULL DEFAULT '',          -- 1st | 2nd | 3rd
-    status      TEXT NOT NULL DEFAULT 'found',     -- found | drafted | requested | skipped
+    status      TEXT NOT NULL DEFAULT 'found',     -- found | drafted | requested | messaged | skipped
     note        TEXT NOT NULL DEFAULT '',          -- connection-request note (<= 200 chars)
     message     TEXT NOT NULL DEFAULT '',          -- follow-up message after they accept
     reason      TEXT NOT NULL DEFAULT '',
@@ -230,6 +231,78 @@ def send_request(page, contact: dict, note: str, allow_without_note: bool) -> st
     return "skipped:could not add a note (LinkedIn free-account limit) - copy the message from the dashboard"
 
 
+def send_referral_message(page, contact: dict, message: str) -> str:
+    """After they accept: send the drafted referral message. Returns 'messaged' / 'pending' / 'skipped:<why>'."""
+    page.goto(contact["profile_url"], wait_until="domcontentloaded")
+    page.wait_for_timeout(4000)
+    main = page.locator("main").first
+    if main.get_by_role("button", name=re.compile(r"^pending\b", re.I)).count():
+        return "pending"
+    top = main.inner_text()[:800]
+    if not re.search(r"(^|\W)1st(\W|$)", top):
+        return "pending"                       # not connected yet (no 1st-degree badge)
+    btn = main.get_by_role("button", name=re.compile(r"^message\b", re.I)).or_(
+        main.get_by_role("link", name=re.compile(r"^message\b", re.I)))
+    if not (btn.count() and btn.first.is_visible()):
+        return "skipped:no Message button"
+    btn.first.click()
+    page.wait_for_timeout(2500)
+    if re.search(r"inmail|try premium|upgrade to", page.locator("body").inner_text()[:6000], re.I) and             not page.locator(".msg-form__contenteditable").count():
+        page.keyboard.press("Escape")
+        return "skipped:LinkedIn asks for Premium to message"
+    box = page.locator(".msg-form__contenteditable, div[role='textbox'][contenteditable='true']").last
+    if not (box.count() and box.is_visible()):
+        page.keyboard.press("Escape")
+        return "skipped:message box not found"
+    box.click()
+    page.keyboard.type(message, delay=15)
+    page.wait_for_timeout(800)
+    send = page.locator("button.msg-form__send-button, button.msg-form__send-btn").or_(
+        page.get_by_role("button", name=re.compile(r"^send$", re.I)))
+    if not (send.count() and send.last.is_enabled()):
+        page.keyboard.press("Escape")
+        return "skipped:send button disabled"
+    send.last.click()
+    page.wait_for_timeout(2500)
+    for close in page.locator("button[data-control-name='overlay.close_conversation_window'], "
+                              "button.msg-overlay-bubble-header__control--close").all()[:1]:
+        try:
+            close.click()
+        except Exception:
+            pass
+    return "messaged"
+
+
+def _follow_up(t: Tracker, page, cfg: dict, blocklist: Blocklist, res: dict, log, sender=send_referral_message) -> None:
+    """Referral asks: message people who accepted a request (checked at most once a day each)."""
+    left = int(cfg["messages_per_day"]) - t.count_today("outreach:message")
+    today = date.today().isoformat()
+    rows = t.db.execute("SELECT c.*, j.company, j.title FROM contacts c JOIN jobs j ON j.id = c.job_id "
+                        "WHERE c.status = 'requested' AND c.message != '' AND substr(c.updated_at, 1, 10) < ? "
+                        "ORDER BY c.updated_at LIMIT ?", (today, max(0, left) * 3)).fetchall()
+    sent = 0
+    for c in rows:
+        if sent >= left:
+            break
+        if blocklist.match(c["company"]) or blocklist.scan_text(c["headline"]):
+            continue
+        try:
+            out = sender(page, dict(c), c["message"])
+        except Exception as e:
+            out = f"skipped:{str(e).splitlines()[0][:80]}"
+        if out == "messaged":
+            t.db.execute("UPDATE contacts SET status='messaged', updated_at=? WHERE id=?", (_now(), c["id"]))
+            t.log_event(c["job_id"], "outreach:message", c["profile_url"])
+            sent += 1
+            res["messaged"] = res.get("messaged", 0) + 1
+            time.sleep(random.uniform(*map(float, cfg["delay_seconds"])))
+        else:                                  # still pending: look again tomorrow
+            t.db.execute("UPDATE contacts SET updated_at=?, reason=? WHERE id=?",
+                         (_now(), "" if out == "pending" else out.split(":", 1)[-1], c["id"]))
+        t.db.commit()
+        log(f"[outreach] {c['name']} ({c['company']}): referral message {out}")
+
+
 # ---- orchestration -----------------------------------------------------------------------------------
 def run_outreach(t: Tracker, profile: dict, settings: dict, log=print, context=None, use_llm: bool = True) -> dict:
     cfg = settings_of(settings)
@@ -267,6 +340,8 @@ def run_outreach(t: Tracker, profile: dict, settings: dict, log=print, context=N
             log(f"[outreach] {job['company']}: {len(people)} contacts drafted")
         if cfg["auto_send"]:
             _send(t, page, cfg, blocklist, res, log)
+            if cfg["follow_up"] and not res["stopped"]:
+                _follow_up(t, page, cfg, blocklist, res, log)
 
     if context is not None:
         _run(context)

@@ -245,6 +245,11 @@ def cmd_autopilot(args) -> None:
 
     from .autopilot import run_autopilot
 
+    if args.forever:                      # nonstop while plugged in; each cycle is its own process
+        from .forever import run_forever
+        cfg = load_settings().get("autopilot") or {}
+        run_forever(pause_minutes=float(cfg.get("pause_minutes", 5)), log=lambda m: print(m, flush=True))
+        return
     t = _tracker()
     if args.if_due:
         last = t.db.execute("SELECT MAX(at) FROM events WHERE kind = 'autopilot:start'").fetchone()[0]
@@ -349,6 +354,8 @@ def main() -> None:
     au.add_argument("--skip-discovery", action="store_true")
     au.add_argument("--if-due", type=float, metavar="HOURS",
                     help="only run if the last run started more than HOURS ago (used by the hourly schedule)")
+    au.add_argument("--forever", action="store_true",
+                    help="run back to back for as long as the laptop is plugged in (pauses on battery)")
     au.set_defaults(func=cmd_autopilot)
     sc2 = sub.add_parser("schedule", help="daily Windows scheduled task for the autopilot")
     sc2.add_argument("action", choices=["install", "remove", "status"])

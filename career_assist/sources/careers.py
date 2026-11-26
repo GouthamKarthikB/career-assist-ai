@@ -490,7 +490,7 @@ class CareersSource:
         self.max_age_days = int(cfg.get("max_age_days", 30))
         self.cities = (settings.get("search") or {}).get("locations") or ["Bangalore", "Remote"]
         self.keywords = cfg.get("keywords") or ["software engineer", "machine learning", "full stack", "python",
-                                                "react", "AI engineer"]
+                                                "react", "AI engineer", "generative AI", "LLM"]
         self.skip_senior = bool(cfg.get("skip_senior_titles", True))
         self._fetch, self._sleep = fetch, sleep
 

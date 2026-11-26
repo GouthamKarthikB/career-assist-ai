@@ -64,7 +64,8 @@ def apply_queue(tracker: Tracker, cfg: dict, limit: int):
     rows = tracker.jobs(status="approved", limit=1000)
     ok = [r for r in rows if (r["source"] in cfg["sources"] or r["source"] == "manual") and (r["easy_apply"] != 0 or cfg["company_sites"])]
     # in-platform applications first (most reliable), then company sites; best score first within each
-    return sorted(ok, key=lambda r: (r["easy_apply"] == 0, -(r["score"] or 0)))[:limit]
+    from .discover import is_ai_title                   # AI roles first (user's focus), then best score
+    return sorted(ok, key=lambda r: (r["easy_apply"] == 0, not is_ai_title(r["title"]), -(r["score"] or 0)))[:limit]
 
 
 def run_apply(tracker: Tracker, profile: dict, settings: dict, submit: bool | None = None,

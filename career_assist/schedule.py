@@ -1,7 +1,7 @@
 """Windows Task Scheduler entry for the autopilot.
 
-Hourly checks between a start and end time (plus one at logon); each check runs the autopilot only
-when the last run started more than N hours ago. Exact-time triggers were missed whenever the laptop
+Starts the nonstop loop (`autopilot --forever`) at logon and re-checks hourly, so it is restarted
+within the hour if it ever stops; a second copy exits at once (lock file). Exact-time triggers were missed whenever the laptop
 slept - this catches up within the hour. The task runs only while you are logged in to Windows (the
 browser needs your desktop session) and may wake the laptop.
 """
@@ -28,7 +28,7 @@ def runner_script(every_hours: float) -> str:
     return CRLF.join([
         "@echo off",
         f'cd /d "{ROOT}"',
-        f'"{sys.executable}" -u -m career_assist autopilot --if-due {every_hours:g} >> "{log}" 2>&1',
+        f'"{sys.executable}" -u -m career_assist autopilot --forever >> "{log}" 2>&1',
         "",
     ])
 
@@ -48,7 +48,7 @@ def install(start: str = "00:00", end: str = "23:59", every_hours: float = 6) ->
         f"(New-TimeSpan -Hours 1) -RepetitionDuration (New-TimeSpan -Minutes {span_min})).Repetition;"
         "$lg = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME;"
         "$s = New-ScheduledTaskSettingsSet -WakeToRun -StartWhenAvailable -AllowStartIfOnBatteries "
-        "-DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Hours 3) -MultipleInstances IgnoreNew;"
+        "-DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Seconds 0) -MultipleInstances IgnoreNew;"
         "$p = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interactive -RunLevel Limited;"
         f"Register-ScheduledTask -TaskName '{TASK_NAME}' -Action $a -Trigger @($tr, $lg) -Settings $s "
         "-Principal $p -Force | Out-Null;"
