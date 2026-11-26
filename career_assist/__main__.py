@@ -267,8 +267,8 @@ def cmd_schedule(args) -> None:
 
     if args.action == "install":
         nxt = schedule.install(args.start, args.end, args.every)
-        print(f"Scheduled '{schedule.TASK_NAME}': hourly checks {args.start}-{args.end}, runs when the last run "
-              f"was over {args.every:g} h ago. Next check: {nxt}")
+        print(f"Scheduled '{schedule.TASK_NAME}': nonstop mode (back-to-back runs while plugged in), started at "
+              f"logon and re-checked hourly. Next check: {nxt}")
         print(f"Logs: {schedule.LOG_DIR / 'autopilot.log'}   Reports: output/reports/")
     elif args.action == "remove":
         schedule.remove()
