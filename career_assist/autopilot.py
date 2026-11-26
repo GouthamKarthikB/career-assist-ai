@@ -60,6 +60,20 @@ def auto_approve(tracker: Tracker, settings: dict, log=print) -> int:
     return n
 
 
+def park_account_only(tracker: Tracker, portal_accounts: bool) -> int:
+    """Approved jobs on portals the bot can't open an account on (Google, Goldman Sachs, Amazon, Microsoft,
+    Oracle, ...) go to the review list with their link, so they don't sit in the apply queue."""
+    from .apply.company import NEEDS_ACCOUNT, detect_ats
+    n = 0
+    for r in tracker.jobs(status="approved", limit=1000):
+        url = r["apply_url"] or (r["url"] if r["source"] in ("careers", "manual") else "")
+        ats = detect_ats(url)
+        if ats in NEEDS_ACCOUNT and not (ats == "workday" and portal_accounts):
+            tracker.set_status(r["id"], "needs_review", f"apply yourself ({ats} needs your account): {url}")
+            n += 1
+    return n
+
+
 def apply_queue(tracker: Tracker, cfg: dict, limit: int):
     rows = tracker.jobs(status="approved", limit=1000)
     ok = [r for r in rows if (r["source"] in cfg["sources"] or r["source"] == "manual") and (r["easy_apply"] != 0 or cfg["company_sites"])]
@@ -78,6 +92,8 @@ def run_apply(tracker: Tracker, profile: dict, settings: dict, submit: bool | No
     remaining = max(0, cap - tracker.count_today("status:applied"))
     if limit is not None:
         remaining = min(remaining, limit)
+    if parked := park_account_only(tracker, bool(cfg.get("portal_accounts"))):
+        log(f"{parked} jobs need your own account on the company portal - listed for you to apply")
     queue = apply_queue(tracker, cfg, remaining)
     res = {"mode": "submit" if submit else "dry-run", "cap_left": remaining, "attempted": 0, "applied": [],
            "dry_run": [], "needs_review": [], "external": 0, "closed": 0, "already": 0, "errors": [],

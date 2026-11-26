@@ -427,3 +427,18 @@ def test_short_answers_never_match_a_word_prefix():
             "Bachelor's Degree or Equivalent (ISCED 6)", "Master's Degree or Equivalent"]
     assert pick_option(["B.E", "BE", "Bachelor of Engineering", "Bachelor's", "Bachelor"], opts) == opts[2]
     assert pick_option("Immediate", ["Immediately", "30 days"]) == "Immediately"
+
+
+def test_account_only_portals_leave_the_queue():
+    from career_assist.autopilot import park_account_only
+    t = Tracker(":memory:")
+    ids = {}
+    for name, url in [("g", "https://www.google.com/about/careers/applications/jobs/results/1"),
+                      ("wd", "https://acme.wd5.myworkdayjobs.com/en-US/X/job/1"), ("gh", "https://boards.greenhouse.io/acme/jobs/1")]:
+        jid, _ = t.add_posting(JobPosting(source="careers", external_id=name, url=url, title="SDE", company=name.upper(),
+                                          description="x"))
+        t.set_status(jid, "approved")
+        ids[name] = jid
+    assert park_account_only(t, portal_accounts=True) == 1
+    assert t.get(ids["g"])["status"] == "needs_review" and "google" in t.get(ids["g"])["status_reason"]
+    assert t.get(ids["wd"])["status"] == "approved" and t.get(ids["gh"])["status"] == "approved"
