@@ -24,7 +24,7 @@ import urllib.parse
 import urllib.request
 from datetime import datetime
 
-from . import JobPosting, SourceBlocked, html_to_text
+from . import JobPosting, SourceBlocked, html_to_text, read_url
 
 _UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
        "Chrome/157.0.0.0 Safari/537.36")
@@ -391,8 +391,7 @@ def _get(url: str, body: dict | None = None, timeout: int = 30):
         headers["Content-Type"] = "application/json"
     req = urllib.request.Request(url, data=data, headers=headers)
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
-            return _decode(r.read().decode("utf-8", errors="replace"))
+        return _decode(read_url(req, timeout))
     except urllib.error.HTTPError as e:
         if e.code == 429 and "myworkdayjobs.com" in host:
             out = _curl(url, body, headers, timeout)

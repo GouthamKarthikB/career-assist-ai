@@ -12,7 +12,7 @@ import urllib.request
 
 from bs4 import BeautifulSoup
 
-from . import JobPosting, SourceBlocked, html_to_text, text_of
+from . import JobPosting, SourceBlocked, html_to_text, text_of, read_url
 
 SEARCH_URL = "https://www.linkedin.com/jobs-guest/jobs/api/seeMoreJobPostings/search"
 DETAIL_URL = "https://www.linkedin.com/jobs-guest/jobs/api/jobPosting/{id}"
@@ -91,8 +91,7 @@ def parse_detail(html: str, p: JobPosting) -> JobPosting:
 def _get(url: str, timeout: int = 25) -> str:
     req = urllib.request.Request(url, headers={"User-Agent": _UA, "Accept-Language": "en-IN,en;q=0.9"})
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
-            return r.read().decode("utf-8", errors="replace")
+        return read_url(req, timeout)
     except urllib.error.HTTPError as e:
         if e.code in (429, 999, 403):
             raise SourceBlocked(f"LinkedIn returned HTTP {e.code} - pausing LinkedIn for this run") from e

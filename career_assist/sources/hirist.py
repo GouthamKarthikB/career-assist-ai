@@ -12,7 +12,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from . import JobPosting, SourceBlocked, html_to_text
+from . import JobPosting, SourceBlocked, html_to_text, read_url
 
 API = "https://gladiator.hirist.tech"
 PAGE_SIZE = 30
@@ -91,8 +91,7 @@ def _get(url: str, timeout: int = 25) -> dict:
                                                "Origin": "https://www.hirist.tech",
                                                "Referer": "https://www.hirist.tech/"})
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
-            return json.loads(r.read().decode("utf-8", errors="replace") or "{}")
+        return json.loads(read_url(req, timeout) or "{}")
     except urllib.error.HTTPError as e:
         if e.code in (429, 403):
             raise SourceBlocked(f"Hirist returned HTTP {e.code} - pausing Hirist for this run") from e

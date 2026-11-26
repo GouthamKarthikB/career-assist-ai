@@ -13,7 +13,7 @@ import urllib.request
 
 from bs4 import BeautifulSoup
 
-from . import JobPosting, html_to_text
+from . import JobPosting, html_to_text, read_url
 
 _UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
        "Chrome/157.0.0.0 Safari/537.36")
@@ -21,8 +21,7 @@ _UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, lik
 
 def _get(url: str) -> str:
     req = urllib.request.Request(url, headers={"User-Agent": _UA})
-    with urllib.request.urlopen(req, timeout=30) as r:
-        return r.read().decode("utf-8", errors="replace")
+    return read_url(req, 30)
 
 
 def _ashby(org: str, job_id: str, fetch) -> JobPosting | None:

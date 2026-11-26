@@ -6,6 +6,9 @@ separate: the parse_* functions are pure (HTML/JSON in, postings out) so they ca
 from __future__ import annotations
 
 import re
+import threading
+import urllib.parse
+import urllib.request
 from dataclasses import dataclass, field
 
 from bs4 import BeautifulSoup
@@ -78,3 +81,25 @@ def experience_min_years(text: str | None) -> float | None:
     """Minimum years from strings like '2-5 Yrs', '3+ years', '4 yrs'; None if absent."""
     m = re.search(r"(\d+(?:\.\d+)?)\s*(?:-|to|\+|\s*yrs?|\s*years?)", (text or "").lower())
     return float(m.group(1)) if m else None
+
+
+def read_url(req, timeout: int = 30) -> str:
+    """urlopen's timeout is per socket read, so a server that never answers can hang a run for hours
+    (seen on an Oracle careers board). This puts a hard wall-clock limit on the whole request."""
+    box: dict = {}
+
+    def work():
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                box["text"] = r.read().decode("utf-8", errors="replace")
+        except BaseException as e:          # noqa: BLE001 - re-raised in the caller's thread
+            box["err"] = e
+
+    t = threading.Thread(target=work, daemon=True)
+    t.start()
+    t.join(timeout * 2)
+    if t.is_alive():
+        raise TimeoutError(f"no answer within {timeout * 2}s from {urllib.parse.urlparse(req.full_url).netloc}")
+    if "err" in box:
+        raise box["err"]
+    return box["text"]

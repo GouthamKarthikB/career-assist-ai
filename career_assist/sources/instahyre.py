@@ -15,7 +15,7 @@ import urllib.request
 
 from bs4 import BeautifulSoup
 
-from . import JobPosting, SourceBlocked, html_to_text
+from . import JobPosting, SourceBlocked, html_to_text, read_url
 
 BASE = "https://www.instahyre.com"
 PAGE_SIZE = 35
@@ -83,8 +83,7 @@ def parse_detail_html(html: str, p: JobPosting) -> JobPosting:
 def _get(url: str, timeout: int = 25) -> dict:
     req = urllib.request.Request(url, headers={"User-Agent": _UA, "Accept": "application/json"})
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
-            return json.loads(r.read().decode("utf-8", errors="replace") or "{}")
+        return json.loads(read_url(req, timeout) or "{}")
     except urllib.error.HTTPError as e:
         if e.code in (429, 403):
             raise SourceBlocked(f"Instahyre returned HTTP {e.code} - pausing Instahyre for this run") from e
