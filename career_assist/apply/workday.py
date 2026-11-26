@@ -154,6 +154,9 @@ def _label_of_button(btn) -> str:
     except Exception:
         lab = ""
     lab = re.sub(r"\s*(select one|required|\*)\s*", " ", lab, flags=re.I).strip()
+    current = (btn.inner_text() or "").strip()
+    if current and lab.endswith(current):          # aria label = question + the current value
+        lab = lab[: -len(current)].strip()
     if lab:
         return lab
     try:        # Application Questions: the question is the formField's <label>, or the text block above it
@@ -218,7 +221,7 @@ def _fill_dropdowns(page, bank: AnswerBank) -> list[str]:
                 texts = [o.inner_text().strip() for o in opts]
                 ans = pick_option(raw if isinstance(raw, list) else [raw], texts)
         if os.environ.get("WD_DEBUG"):
-            print("[workday] dropdown", repr(label[:70]), "now", repr(current), "->", repr(ans))
+            print("[workday] dropdown", repr(label if "personal data" in label else label[:70]), "now", repr(current), "->", repr(ans), "" if ans else texts)
         if ans is None or ans not in texts:
             page.keyboard.press("Escape")
             missing.append(label if re.fullmatch(r"select one", current, re.I) else f"{label} (pre-filled '{current}')")
@@ -344,6 +347,23 @@ def _fill_my_experience(page, profile: dict) -> None:
             page.wait_for_timeout(600)
 
 
+def _one_resume(page, resume_pdf: str | None) -> None:
+    """Exactly one resume attached: upload if none, delete duplicates left by earlier attempts."""
+    upload = page.locator(A("file-upload-input-ref"))
+    if not upload.count():
+        return
+    deletes = [d for d in page.locator(A("delete-file")).all() if d.is_visible()]
+    for d in deletes[:-1]:                          # keep the newest one
+        try:
+            safe_click(d)
+            page.wait_for_timeout(1200)
+        except Exception:
+            break
+    if not deletes and resume_pdf:
+        upload.first.set_input_files(resume_pdf)
+        page.wait_for_timeout(5000)
+
+
 def _errors(page) -> list[str]:
     out = []
     for e in page.locator(f'{A("errorMessage")}, {A("inputAlert")}, [role="alert"]').all():
@@ -403,7 +423,8 @@ def apply_workday(page, job, resume_pdf: str | None, bank: AnswerBank, submit: b
         if _DONE.search(text):
             return ApplyResult("applied", f"submitted on {site}", screenshot(page, shots, f"{tag}_applied"))
         _fill_my_experience(page, bank.profile)
-        missing = fill_form(page.locator("body"), bank, resume_pdf, step=step)
+        _one_resume(page, resume_pdf)
+        missing = fill_form(page.locator("body"), bank, None, step=step, refill=True)   # drafts re-checked
         missing += _fill_multiselects(page, bank)
         missing += _fill_dropdowns(page, bank)
         if "location_mismatch" in bank.flags:
@@ -416,8 +437,16 @@ def apply_workday(page, job, resume_pdf: str | None, bank: AnswerBank, submit: b
         if not _vis(nxt):
             return ApplyResult("needs_review", f"no Next/Submit button on {site}", screenshot(page, shots, f"{tag}_stuck"))
         is_submit = re.search(r"^\s*submit\s*$", nxt.first.inner_text() or "", re.I)
+        if is_submit:                    # keep a record of exactly what is being sent
+            shots.mkdir(parents=True, exist_ok=True)
+            try:
+                (shots / f"{tag}_review.txt").write_text(page.locator("body").inner_text(timeout=10_000),
+                                                          encoding="utf-8")
+            except Exception:
+                pass
+            review_shot = screenshot(page, shots, f"{tag}_review", full_page=True)
         if is_submit and not submit:
-            return ApplyResult("dry_run", f"{site} form complete (not submitted)", screenshot(page, shots, f"{tag}_final"))
+            return ApplyResult("dry_run", f"{site} form complete (not submitted)", review_shot)
         safe_click(nxt.first)
         page.wait_for_timeout(5000)
         if is_submit:

@@ -250,15 +250,17 @@ class AnswerBank:
         # - only Yes if X is one of YOUR employers (checked before the generic "currently employed" rule)
         m = re.search(r"(?:employed\s+(?:by|for|at|with)|worked\s+(?:for|at))\s+([a-z0-9&.\- ]{1,40}?)(?=[?.,*]|\s+(?:before|"
                       r"previously|in the past|or|and|if)\b|$)|(?:current or former|former|ex-?)\s*employee\s+of\s+"
-                      r"([a-z0-9&.\- ]{2,40}?)(?=[?.,*]|$)", L)
+                      r"([a-z0-9&.\- ]{2,40}?)(?=[?.,*]|$)|"
+                      r"\b(?:an?\s+)?(?:existing|current|former)\s+([a-z0-9&.\-]{2,30})\s+employee", L)
         if m and (q.kind in ("radio", "select", "checkbox") or q.options):
             from .blocklist import normalize
-            key = normalize(m.group(1) or m.group(2))
+            key = normalize(m.group(1) or m.group(2) or m.group(3))
             employers = [normalize(e.get("company", "")) for e in self.profile.get("experience") or []]
             mine = key and any(e == key or (min(len(e), len(key)) >= 3 and (e in key or key in e)) for e in employers if e)
             return yes if mine else no
         # compensation & notice
         if re.search(r"expected (ctc|salary|compensation|pay)|salary expectation|desired (salary|pay|ctc|compensation)|"
+                     r"salary requirement|minimum (annual |yearly )?(salary|ctc|compensation)|required (salary|ctc)|"
                      r"(salary|ctc|compensation|pay)\b.{0,30}\bexpecting|expecting\b.{0,30}\b(salary|ctc|compensation)", L):
             return self._money(f["expected_ctc_lpa"], q)
         if re.search(r"\bctc\b|salary|compensation|\bpackage\b", L) and not re.search(r"expect|desired|hike", L):
@@ -281,7 +283,8 @@ class AnswerBank:
             if re.search(r"dd[-/]mm[-/]yyyy", L):
                 return d.strftime("%d/%m/%Y" if "/" in L else "%d-%m-%Y")
             return d.strftime("%d %B %Y")                  # unambiguous when no format is shown
-        if re.search(r"notice period|how soon can you join|when can you (join|start)|earliest (start|joining)", L):
+        if re.search(r"notice period|how soon can you join|when can you (join|start)|earliest (start|joining)|"
+                     r"available to (start|join)|availability to (start|join)", L):
             if q.kind == "number" or re.search(r"\bdays?\b|\bweeks?\b", L):
                 return None if f["notice_days"] is None else str(f["notice_days"])
             return [f["notice_period"], "Immediate", "Immediately", "0", "15 days or less", "Less than 15",

@@ -128,7 +128,7 @@ _RESUME = re.compile(r"resume|cv|curriculum", re.I)
 
 
 def fill_form(container, bank: AnswerBank, resume_pdf: str | None = None, step: int = 0,
-              uncheck: re.Pattern | None = None) -> list[str]:
+              uncheck: re.Pattern | None = None, refill: bool = False) -> list[str]:
     """Fill every empty field in `container`. Returns the labels of required fields left unanswered."""
     if not hasattr(container, "element_handle"):      # a Page was passed
         container = container.locator("body")
@@ -156,7 +156,17 @@ def fill_form(container, bank: AnswerBank, resume_pdf: str | None = None, step: 
                     _choose(container, f, True, f"ca{step}_{rnd}")
                 continue
             if f["value"]:
-                continue                          # pre-filled by the site (e.g. email, phone)
+                # pre-filled by the site (email, phone) - or a saved draft (Workday): with refill, any
+                # field our own rules can answer is corrected; never the LLM, never fields we can't answer
+                if refill and kind in ("text", "textarea", "number", "tel", "email", "url") and not f.get("combobox"):
+                    llm, bank.use_llm = bank.use_llm, False
+                    try:
+                        want = bank.answer(Question(label=label, kind=_kind(kind), options=[], required=False))
+                    finally:
+                        bank.use_llm = llm
+                    if want and want.strip() != str(f["value"]).strip():
+                        loc.fill(want)
+                continue
             hint = f.get("hint") or ""
             qlabel = label
             if hint and hint not in label and re.search(r"(dd|mm|yy).*(dd|mm|yy)", hint, re.I):
