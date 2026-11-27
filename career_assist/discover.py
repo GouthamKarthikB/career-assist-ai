@@ -29,7 +29,7 @@ DEFAULTS = {
     "linkedin_experience_levels": [2, 3],
 }
 DEFAULT_TITLE_EXCLUDE = ["lead", "principal", "architect", "manager", "director", "head", "staff",
-                         "intern", "internship", "trainee", "fresher", "freshers", "vp"]
+                         "intern", "internship", "trainee", "fresher", "freshers", "vp", "sales", "representative"]
 
 
 # Words that say nothing about the kind of role - ignored when deciding if a title is relevant.
@@ -64,7 +64,8 @@ def is_relevant_title(title: str, settings: dict) -> bool:
     if not (settings.get("search") or {}).get("require_relevant_title", True):
         return True
     words = relevance_words(settings)
-    tw = _title_words(title)
+    # "(Full Time)" is the job type, not "Full Stack": it let a sales role through (2026-11-27)
+    tw = _title_words(re.sub(r"full[\s-]*time|part[\s-]*time", " ", title, flags=re.I))
     # Generic SDE / software engineer titles are your core role - let the JD scoring decide.
     if "sde" in tw or ("software" in tw and tw & {"engineer", "developer", "development", "engineering"}):
         return True
