@@ -94,7 +94,23 @@ def run_apply(tracker: Tracker, profile: dict, settings: dict, submit: bool | No
         remaining = min(remaining, limit)
     if parked := park_account_only(tracker, bool(cfg.get("portal_accounts"))):
         log(f"{parked} jobs need your own account on the company portal - listed for you to apply")
-    queue = apply_queue(tracker, cfg, remaining)
+    queue = apply_queue(tracker, cfg, 10_000)
+    # per-site daily cap: no single platform gets hammered (a LinkedIn account was banned on 2026-11-27)
+    per_site = int((settings.get("limits") or {}).get("applications_per_site_per_day", 0) or 0)
+    if per_site:
+        day = date.today().isoformat()
+        site_of = "CASE WHEN j.easy_apply = 0 THEN 'company' ELSE j.source END"   # company websites: own bucket
+        used = dict(tracker.db.execute(
+            f"SELECT {site_of}, COUNT(*) FROM events e JOIN jobs j ON j.id = e.job_id WHERE e.kind = 'status:applied' "
+            "AND e.at >= ? AND e.at < ? GROUP BY 1", (day, day + "T99")).fetchall())
+        kept = []
+        for r in queue:
+            site = "company" if r["easy_apply"] == 0 else r["source"]
+            if used.get(site, 0) < per_site:
+                kept.append(r)
+                used[site] = used.get(site, 0) + 1
+        queue = kept
+    queue = queue[:remaining]
     res = {"mode": "submit" if submit else "dry-run", "cap_left": remaining, "attempted": 0, "applied": [],
            "dry_run": [], "needs_review": [], "external": 0, "closed": 0, "already": 0, "errors": [],
            "stopped": ""}
