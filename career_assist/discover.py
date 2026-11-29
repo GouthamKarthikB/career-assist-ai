@@ -30,7 +30,8 @@ DEFAULTS = {
 }
 DEFAULT_TITLE_EXCLUDE = ["lead", "principal", "architect", "manager", "director", "head", "staff",
                          "intern", "internship", "trainee", "fresher", "freshers", "vp", "sales", "representative",
-                         "trainer", "mentor", "faculty", "instructor", "teacher", "tutor", "apprentice"]
+                         "trainer", "mentor", "faculty", "instructor", "teacher", "tutor", "apprentice",
+                         "senior", "sr", "tester", "testing", "evaluator", "annotator", "qa"]
 
 
 # Words that say nothing about the kind of role - ignored when deciding if a title is relevant.
