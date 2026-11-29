@@ -29,7 +29,8 @@ DEFAULTS = {
     "linkedin_experience_levels": [2, 3],
 }
 DEFAULT_TITLE_EXCLUDE = ["lead", "principal", "architect", "manager", "director", "head", "staff",
-                         "intern", "internship", "trainee", "fresher", "freshers", "vp", "sales", "representative"]
+                         "intern", "internship", "trainee", "fresher", "freshers", "vp", "sales", "representative",
+                         "trainer", "mentor", "faculty", "instructor", "teacher", "tutor", "apprentice"]
 
 
 # Words that say nothing about the kind of role - ignored when deciding if a title is relevant.
