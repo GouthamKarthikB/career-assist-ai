@@ -68,6 +68,13 @@ def ensure_dashboard(port: int = 8501) -> None:
                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=flags)
 
 
+def _wait(minutes: float) -> None:
+    """Sleep by the wall clock in short steps, so a laptop sleep/resume never leaves the loop stuck."""
+    end = time.time() + minutes * 60
+    while time.time() < end:
+        time.sleep(min(30, max(1, end - time.time())))
+
+
 def run_forever(pause_minutes: float = 5, battery_check_minutes: float = 5, log=print) -> None:
     if not acquire_lock():
         log(f"{datetime.now():%Y-%m-%d %H:%M} nonstop mode already running - nothing to do")
@@ -80,8 +87,10 @@ def run_forever(pause_minutes: float = 5, battery_check_minutes: float = 5, log=
                 if not waiting:
                     log(f"{datetime.now():%Y-%m-%d %H:%M} on battery - paused until the charger is plugged in")
                     waiting = True
-                time.sleep(battery_check_minutes * 60)
+                _wait(battery_check_minutes)
                 continue
+            if waiting:
+                log(f"{datetime.now():%Y-%m-%d %H:%M} charger plugged in - resuming")
             waiting = False
             try:
                 ensure_dashboard()
@@ -92,7 +101,7 @@ def run_forever(pause_minutes: float = 5, battery_check_minutes: float = 5, log=
             took = (time.time() - started) / 60
             log(f"{datetime.now():%Y-%m-%d %H:%M} cycle finished in {took:.0f} min (exit {code}); "
                 f"next in {pause_minutes:g} min")
-            time.sleep(pause_minutes * 60)
+            _wait(pause_minutes)
     finally:
         try:
             if LOCK.exists() and LOCK.read_text().strip() == str(os.getpid()):
