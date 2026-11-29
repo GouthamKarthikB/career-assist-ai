@@ -221,15 +221,32 @@ def _resume_for(tracker: Tracker, row, profile: dict, cfg: dict, log) -> str | N
         return base_pdf
     from .matcher import JDAnalysis
     from .tailor import write_tailored_resume
+    import threading
+    box: dict = {}
+
+    def work():
+        try:
+            box["out"] = write_tailored_resume(profile, row["description"],
+                                               JDAnalysis.model_validate(json.loads(row["analysis_json"])),
+                                               {"job_id": row["id"], "score": row["score"], "url": row["url"]})
+        except Exception as e:                        # noqa: BLE001 - reported below
+            box["err"] = e
+
+    th = threading.Thread(target=work, daemon=True)
+    th.start()
+    th.join(TAILOR_DEADLINE_S)                        # Gemini can stall for minutes; never hold the browser idle
     try:
-        pdf, audit = write_tailored_resume(profile, row["description"],
-                                           JDAnalysis.model_validate(json.loads(row["analysis_json"])),
-                                           {"job_id": row["id"], "score": row["score"], "url": row["url"]})
+        if "out" not in box:
+            raise box.get("err") or TimeoutError(f"took over {TAILOR_DEADLINE_S}s")
+        pdf, audit = box["out"]
     except Exception as e:
         log(f"#{row['id']} resume tailoring failed ({str(e)[:80]}) - using your standard resume")
         return base_pdf
     tracker.set_resume(row["id"], str(pdf))
     return str(pdf)
+
+
+TAILOR_DEADLINE_S = 90
 
 
 def _record(tracker: Tracker, row, r, res: dict, label: str, log) -> None:

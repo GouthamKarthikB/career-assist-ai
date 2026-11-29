@@ -116,9 +116,16 @@ class InstahyreSource:
 
     def details(self, p: JobPosting) -> JobPosting:
         if self._page is None:
-            ctx = self._context_factory()
-            self._page = ctx.new_page()
-        self._page.goto(p.url, wait_until="domcontentloaded", timeout=60_000)
-        wait_for_cloudflare(self._page)
-        self._page.wait_for_timeout(1500)
-        return parse_detail_html(self._page.content(), p)
+            self._ctx = getattr(self, "_ctx", None) or self._context_factory()
+            self._page = self._ctx.new_page()
+        try:
+            self._page.goto(p.url, wait_until="domcontentloaded", timeout=60_000)
+            wait_for_cloudflare(self._page)
+            self._page.wait_for_timeout(1500)
+            return parse_detail_html(self._page.content(), p)
+        finally:
+            try:                                   # don't leave a tab frozen on a job page while other sites run
+                self._page.close()
+            except Exception:
+                pass
+            self._page = None
