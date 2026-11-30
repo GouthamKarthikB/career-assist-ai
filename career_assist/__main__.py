@@ -287,6 +287,21 @@ def cmd_outreach(args) -> None:
     print("Outreach: " + ", ".join(f"{k}={v}" for k, v in res.items()))
 
 
+def cmd_outcomes(args) -> None:
+    from .autopilot import run_outcomes
+    from .outcomes import response_rates
+
+    t = _tracker()
+    res = run_outcomes(t, load_settings())
+    print(f"New recruiter actions: {res['new']}")
+    for p in res["positive"]:
+        print("  ***", p)
+    print("Response rates (bot applications, last 45 days):")
+    for src, r in sorted(response_rates(t.db).items(), key=lambda x: -x[1]["rate"]):
+        print(f"  {src:10} applied {r['applied']:4}  responded {r['responded']:3} ({r['rate']:.0%})  "
+              f"shortlisted/contacted {r['positive']:3} ({r['positive_rate']:.0%})")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="career_assist", description="AI resume-JD matching assistant")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -366,6 +381,8 @@ def main() -> None:
     ou = sub.add_parser("outreach", help="find contacts + draft referral messages for applied jobs")
     ou.add_argument("--send", action="store_true", help="also send connection requests (daily cap applies)")
     ou.set_defaults(func=cmd_outreach)
+    oc = sub.add_parser("outcomes", help="read recruiter responses (viewed/shortlisted/contacted) from the job sites")
+    oc.set_defaults(func=cmd_outcomes)
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(errors="replace")
     args = parser.parse_args()

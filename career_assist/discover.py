@@ -199,7 +199,8 @@ def run_discovery(tracker: Tracker, settings: dict, profile: dict, sources: list
                 if hasattr(src, "fetch_all"):          # company career boards: read whole boards once
                     _ingest_all(name, src, tracker, settings, years, blocklist, totals, log)
                 else:
-                    _search_source(name, src, tracker, settings, cfg, years, blocklist, pacer, max_q, totals, log)
+                    _search_source(name, src, tracker, settings, cfg, years, blocklist, pacer,
+                                   int((cfg.get("max_queries_per_source") or {}).get(name, max_q)), totals, log)
                 if fetch_details:
                     _fetch_details(name, src, tracker, blocklist, pacer, int(cfg["max_details_per_run"]), totals, log)
             except SourceBlocked as e:

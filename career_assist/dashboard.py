@@ -287,6 +287,28 @@ def _outreach(t: Tracker) -> None:
                 st.rerun()
 
 
+def _responses(t: Tracker) -> None:
+    from career_assist.outcomes import ensure_schema, response_rates
+    ensure_schema(t.db)
+    rows = t.db.execute("SELECT o.seen_at AS seen, o.source, o.stage, o.label, o.company, o.title, o.job_id "
+                        "FROM outcomes o ORDER BY CASE o.stage WHEN 'contacted' THEN 0 WHEN 'shortlisted' THEN 1 "
+                        "WHEN 'viewed' THEN 2 ELSE 3 END, o.seen_at DESC").fetchall()
+    pos = [r for r in rows if r["stage"] in ("contacted", "shortlisted")]
+    if pos:
+        st.success(f"{len(pos)} shortlisted / contacted - check your email and the site's messages")
+    rates = response_rates(t.db)
+    if rates:
+        st.markdown("**Response rate per site (bot applications, last 45 days)**")
+        st.dataframe(pd.DataFrame([{"site": s, "applied": r["applied"], "any response": r["responded"],
+                                    "response %": round(100 * r["rate"]),
+                                    "shortlisted/contacted": r["positive"]} for s, r in rates.items()]),
+                     hide_index=True, use_container_width=True)
+    if not rows:
+        st.info("No recruiter responses recorded yet. They are read from Naukri, Hirist and Instahyre every cycle.")
+        return
+    st.dataframe(pd.DataFrame([dict(r) for r in rows]), hide_index=True, use_container_width=True)
+
+
 def _activity(t: Tracker) -> None:
     rows = t.recent_events(200)
     if not rows:
@@ -301,7 +323,8 @@ def main() -> None:
     t = open_tracker(settings)
     filters = _sidebar(t, settings)
 
-    review, analytics_tab, outreach_tab, activity = st.tabs(["Review", "Analytics", "Outreach", "Activity"])
+    review, responses_tab, analytics_tab, outreach_tab, activity = st.tabs(
+        ["Review", "Responses", "Analytics", "Outreach", "Activity"])
     with review:
         rows = t.jobs(limit=500, **filters)
         if not rows:
@@ -321,6 +344,8 @@ def main() -> None:
             row = rows[picked[0]] if picked and picked[0] < len(rows) else rows[0]
             st.divider()
             _details(t, row, settings)
+    with responses_tab:
+        _responses(t)
     with analytics_tab:
         _analytics(t, settings)
     with outreach_tab:

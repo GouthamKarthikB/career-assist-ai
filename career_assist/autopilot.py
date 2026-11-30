@@ -79,7 +79,29 @@ def apply_queue(tracker: Tracker, cfg: dict, limit: int):
     ok = [r for r in rows if (r["source"] in cfg["sources"] or r["source"] == "manual") and (r["easy_apply"] != 0 or cfg["company_sites"])]
     # in-platform applications first (most reliable), then company sites; best score first within each
     from .discover import is_ai_title                   # AI roles first (user's focus), then best score
-    return sorted(ok, key=lambda r: (r["easy_apply"] == 0, not is_ai_title(r["title"]), -(r["score"] or 0)))[:limit]
+    try:
+        from .outcomes import source_weights
+        weight = source_weights(tracker.db)       # learned: sites where recruiters actually respond go first
+    except Exception:
+        weight = {}
+    return sorted(ok, key=lambda r: (r["easy_apply"] == 0, not is_ai_title(r["title"]),
+                                     -round(weight.get(r["source"], 0), 2), -(r["score"] or 0)))[:limit]
+
+
+def adaptive_site_caps(tracker: Tracker, per_site: int) -> dict[str, int]:
+    """Learned from outcomes: a site whose recruiters respond more than average gets up to 1.6x the per-site
+    cap, one that doesn't respond gets as little as 0.4x (never 0, so it keeps being measured)."""
+    try:
+        from .outcomes import source_weights
+        w = source_weights(tracker.db)
+    except Exception:
+        return {}
+    if len(w) < 2:
+        return {}
+    mean = sum(w.values()) / len(w)
+    if mean <= 0:
+        return {}
+    return {s: max(2, round(per_site * min(1.6, max(0.4, v / mean)))) for s, v in w.items() if s != "careers"}
 
 
 def run_apply(tracker: Tracker, profile: dict, settings: dict, submit: bool | None = None,
@@ -103,10 +125,13 @@ def run_apply(tracker: Tracker, profile: dict, settings: dict, submit: bool | No
         used = dict(tracker.db.execute(
             f"SELECT {site_of}, COUNT(*) FROM events e JOIN jobs j ON j.id = e.job_id WHERE e.kind = 'status:applied' "
             "AND e.at >= ? AND e.at < ? GROUP BY 1", (day, day + "T99")).fetchall())
+        site_cap = adaptive_site_caps(tracker, per_site)
+        if site_cap:
+            log("per-site caps from recruiter response rates: " + ", ".join(f"{k} {v}" for k, v in site_cap.items()))
         kept = []
         for r in queue:
             site = "company" if r["easy_apply"] == 0 else r["source"]
-            if used.get(site, 0) < per_site:
+            if used.get(site, 0) < site_cap.get(site, per_site):
                 kept.append(r)
                 used[site] = used.get(site, 0) + 1
         queue = kept
@@ -317,6 +342,11 @@ def _run_autopilot(tracker: Tracker, profile: dict, settings: dict, log, skip_di
     except Exception as e:
         sections["apply"] = {"error": f"{type(e).__name__}: {e}"}
         log(traceback.format_exc())
+    try:
+        sections["outcomes"] = run_outcomes(tracker, settings, log=log)
+    except Exception as e:
+        sections["outcomes"] = {"error": f"{type(e).__name__}: {e}"}
+        log(traceback.format_exc())
     from .outreach import run_outreach, settings_of
     if settings_of(settings)["enabled"]:
         try:
@@ -325,6 +355,22 @@ def _run_autopilot(tracker: Tracker, profile: dict, settings: dict, log, skip_di
             sections["outreach"] = {"error": f"{type(e).__name__}: {e}"}
             log(traceback.format_exc())
     return write_report(tracker, settings, sections, started)
+
+
+def run_outcomes(tracker: Tracker, settings: dict, log=print, context=None) -> dict:
+    """Read recruiter responses (viewed / shortlisted / contacted / rejected) from the job sites."""
+    from .outcomes import check_outcomes
+    sources = [s for s in (settings.get("apply") or {}).get("sources", []) if s in ("naukri", "hirist", "instahyre")]
+    if context is not None:
+        res = check_outcomes(context, tracker.db, sources, log=log)
+    else:
+        from .browser import browser_context
+        with browser_context() as ctx:
+            res = check_outcomes(ctx, tracker.db, sources, log=log)
+    new = res["new"]
+    return {"new": len(new), "positive": [f"{n['stage']}: {n['title']} @ {n['company']} ({n['source']})"
+                                          for n in new if n["stage"] in ("shortlisted", "contacted")],
+            "errors": res["errors"]}
 
 
 def write_report(tracker: Tracker, settings: dict, sections: dict, started: datetime) -> Path:
@@ -340,6 +386,12 @@ def write_report(tracker: Tracker, settings: dict, sections: dict, started: date
         if key in sections:
             lines.append(f"- **{key}:** " + ", ".join(f"{k}={v}" for k, v in (sections[key] or {}).items()))
     lines.append(f"- **auto-approved:** {sections.get('auto_approved', 0)}")
+    oc = sections.get("outcomes") or {}
+    if oc:
+        lines.append(f"- **recruiter responses:** {oc.get('new', 0)} new" +
+                     (f", errors: {oc['errors']}" if oc.get("errors") else "") + (f", error: {oc['error']}" if oc.get("error") else ""))
+        for p_ in oc.get("positive") or []:
+            lines.append(f"  - **{p_}** - check your email / site messages")
     if "error" in a:
         lines.append(f"- **apply error:** {a['error']}")
     else:
