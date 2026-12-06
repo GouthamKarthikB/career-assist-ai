@@ -20,6 +20,7 @@
   .proj { margin-top: 4px; }
   .proj .name { font-weight: 700; }
   .tech { color: #13315c; font-size: 9.3pt; }
+  a.link { color: #13315c; text-decoration: none; }
   ul { margin: 2px 0 3px; padding-left: 16px; }
   li { margin-bottom: 1.6px; }
   table.skills { border-collapse: collapse; }
@@ -64,7 +65,7 @@
 {% if r.projects %}
 <h2>{% if r.projects_first %}Relevant Projects{% else %}Projects{% endif %}</h2>
 {% for p in r.projects %}
-<div class="proj row"><span class="name">{{ p.name }}</span>{% if p.link %}<span class="muted">{{ p.link.rstrip("/").split("/") | last }}</span>{% endif %}</div>
+<div class="proj row"><span class="name">{{ p.name }}</span>{% if p.link %}{% set url = p.link if p.link.startswith("http") else "https://" ~ p.link %}<a class="muted link" href="{{ url }}">{{ url | replace("https://", "") }}</a>{% endif %}</div>
 {% if p.tech %}<div class="tech">{{ p.tech | join(" · ") }}</div>{% endif %}
 <ul>{% for b in p.bullets %}<li>{{ b }}</li>{% endfor %}</ul>
 {% endfor %}

@@ -87,7 +87,15 @@ def test_validate_strips_fabrications():
     assert len(exp) == 3                                            # unknown source dropped
     assert [p["name"] for p in out["projects"]] == ["P2", "P1"]     # chosen order kept
     assert out["projects"][1]["bullets"] == ["Made a Django app with 3 pages."]   # invented number -> original
-    assert out["projects_first"] is True
+    assert out["projects_first"] is False                           # real work experience always leads
+
+
+def test_strengthen_weak_openings():
+    from career_assist.tailor import strengthen
+    assert strengthen("Worked on survey builder flows.") == "Developed survey builder flows."
+    assert strengthen("Worked with MySQL for data modeling.") == "Used MySQL for data modeling."
+    assert strengthen("Contributed to the development and maintenance of the LXP.").startswith("Co-developed and maintained the LXP")
+    assert strengthen("Built APIs.") == "Built APIs."
 
 
 def test_claims_and_phrase():

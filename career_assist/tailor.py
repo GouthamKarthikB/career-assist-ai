@@ -56,6 +56,26 @@ CLAIM_TERMS = ["real-time", "realtime", "scalable", "scalability", "secure", "se
                "unit tests", "ci/cd", "deployed", "deployment", "cloud-native", "seamless", "efficient"]
 _CLAIM_RES = [(t, re.compile(rf"(?<![a-z0-9-]){re.escape(t)}(?![a-z0-9-])")) for t in CLAIM_TERMS]
 _WEAK_START = re.compile(r"^(worked|contributed|responsible|helped|assisted|involved|participated)\b", re.I)
+# Weak openings -> the strongest verb that still says exactly the same thing (shared work stays "Co-").
+_STRONGER = [
+    (r"^Contributed to the development and maintenance of (the )?", "Co-developed and maintained the "),
+    (r"^Contributed to (the )?frontend and backend development of (the )?", "Co-developed the frontend and backend of the "),
+    (r"^Contributed to (the )?development of (the )?", "Co-developed the "),
+    (r"^Contributed to ", "Co-developed "),
+    (r"^Worked on (the )?", "Developed "),
+    (r"^Worked with (\S+) for ", r"Used \1 for "),
+    (r"^Worked with ", "Used "),
+    (r"^Responsible for ", "Owned "),
+]
+
+
+def strengthen(text: str) -> str:
+    """Replace a weak opening ("Worked on", "Contributed to") with an equally truthful strong verb."""
+    for pat, rep in _STRONGER:
+        new = re.sub(pat, rep, text, count=1, flags=re.I)
+        if new != text:
+            return new[0].upper() + new[1:]
+    return text
 
 
 def unsupported_terms(text: str, source_text: str) -> list[str]:
@@ -120,8 +140,8 @@ class TailoredResume(BaseModel):
     skill_groups: list[SkillGroup] = Field(description="4-6 groups, the job's must-have skills first")
     experience: list[ExperienceOut]
     projects: list[ProjectOut] = Field(description="The 2-4 most relevant projects, most relevant first")
-    projects_first: bool = Field(description="True when the chosen projects match the job better than the work "
-                                             "experience does (e.g. AI/ML roles for a web developer)")
+    projects_first: bool = Field(description="True ONLY when the candidate has no professional experience; "
+                                             "real work experience always goes first")
 
 
 SYSTEM = """You are an expert technical resume writer for software and AI roles in India. You rewrite a
@@ -145,8 +165,19 @@ WRITING RULES:
   says "RESTful microservices" and the source says "REST APIs", write "RESTful APIs"; if it says
   "third-party integrations", use that phrase).
 - Put the bullets that match the job's must-have skills first. Drop bullets irrelevant to this job.
-- Experience: 5-7 bullets. Fold the strongest platform facts (plat*) into experience bullets, naming the
-  platform domain (learning platform, coaching platform, CSR portal) - not every platform separately.
+- SPECIFICITY BEATS GENERALITY. Recruiters skip generic bullets ("Developed backend functionality using
+  Python and Django"). Every bullet must keep the concrete specifics its sources state: the named
+  integrations (e.g. Zoho Books, WATI/WhatsApp, OpenAI), the business objects handled (e.g. sales orders,
+  invoices, purchase orders, payments, credit notes), the named features (e.g. offline-capable survey
+  submission and sync, dynamic question rendering, session scheduling with meeting links) and the domain
+  (learning platform, coaching platform, CSR portal). Prefer a source's specifics over its generic lines.
+    BAD : "Integrated third-party APIs to automate business operations across platforms."
+    GOOD: "Integrated the Zoho Books API into a Django finance module to sync customers, sales orders,
+           invoices, purchase orders, payments and credit notes for a learning platform."
+- Experience: 6-7 bullets, each about ONE concrete piece of work. Build them mostly from the platform
+  bullets (plat*), which hold the specifics, naming the platform domain (learning platform, coaching
+  platform, CSR portal) - not the platform brand names. Never spend a bullet on Git/GitHub usage or
+  "collaborated with the team".
 - Projects: pick the 2-4 most relevant to THIS job (for AI/ML/LLM roles prefer the AI projects; for
   full-stack roles prefer full-stack ones). 2-3 bullets each.
 - Summary: 2-3 crisp sentences: role family + EXPERIENCE + the job's top matched skills + the kind of
@@ -159,7 +190,9 @@ WRITING RULES:
 - No embellishing adjectives or process claims the sources don't state: real-time, scalable, secure, robust,
   complex, comprehensive, high-performance, efficient, seamless, optimised, peer/code reviews, deployed, led,
   architected, improved/reduced/increased. Strength comes from precise verbs and the job's keywords, not adjectives.
-- Concise: the whole resume must fit on one page: at most 6 experience bullets and 7 project bullets in total."""
+- Project bullets: what the project does end to end + the exact libraries/APIs used + the hardest part
+  (e.g. validation guardrails, fallback chain, WebSocket consumers, confidence scoring).
+- Concise: the whole resume must fit on one page: at most 7 experience bullets and 8 project bullets in total."""
 
 
 # ---------------------------------------------------------------- profile indexing
@@ -209,8 +242,10 @@ def tailor_resume(profile: dict, jd_text: str, analysis: JDAnalysis) -> dict:
 # ---------------------------------------------------------------- grounding
 
 def _check_bullet(b: OutBullet, allowed_prefixes: tuple[str, ...], bullets: dict[str, str],
-                  extra_source: str, audit: list[str]) -> str | None:
-    """Return the validated bullet text, the original wording if the rewrite isn't grounded, or None."""
+                  extra_source: str, audit: list[str], tech_pool: str = "") -> str | None:
+    """Return the validated bullet text, the original wording if the rewrite isn't grounded, or None.
+    `tech_pool` = the stack of the same job/project: technologies may come from it, while numbers and
+    claims must still be stated by the cited bullets."""
     srcs = [s for s in b.sources if s in bullets and s.startswith(allowed_prefixes)]
     if not srcs:
         audit.append(f"bullet dropped (no valid source): {b.text[:60]}")
@@ -218,7 +253,7 @@ def _check_bullet(b: OutBullet, allowed_prefixes: tuple[str, ...], bullets: dict
     source = "\n".join(bullets[s] for s in srcs) + "\n" + extra_source
     text = re.sub(r"\s+", " ", b.text).strip().rstrip(";")
     problems = []
-    if bad := unsupported_terms(text, source):
+    if bad := unsupported_terms(text, source + "\n" + tech_pool):
         problems.append(f"unsupported tech {bad}")
     if bad := unsupported_numbers(text, source):
         problems.append(f"unsupported numbers {bad}")
@@ -228,7 +263,8 @@ def _check_bullet(b: OutBullet, allowed_prefixes: tuple[str, ...], bullets: dict
         problems.append("length")
     if problems:
         audit.append(f"{'+'.join(srcs)} reverted to original ({'; '.join(problems)})")
-        return bullets[srcs[0]]
+        return strengthen(bullets[srcs[0]])
+    text = strengthen(text)
     if _WEAK_START.match(text):
         audit.append(f"weak verb kept: {text[:40]}")
     return text
@@ -287,13 +323,14 @@ def validate(draft: TailoredResume, profile: dict, sections: dict[str, dict], bu
     for sid in exp_ids:
         item = dict(sections[sid]["item"])
         texts: list[str] = []
+        job_stack = "\n".join(v for k, v in bullets.items() if k.startswith((sid + ".", "plat")))
         for b in (drafted[sid].bullets if sid in drafted else []):
-            t = _check_bullet(b, (sid + ".", "plat"), bullets, "", audit)
+            t = _check_bullet(b, (sid + ".", "plat"), bullets, "", audit, tech_pool=job_stack)
             if t and t not in texts:
                 texts.append(t)
         if len(texts) < 3:
             audit.append(f"{sid}: too few grounded bullets - original bullets used")
-            texts = list(item.get("bullets", []))
+            texts = [strengthen(x) for x in item.get("bullets", [])]
         item["bullets"] = texts[:7]
         experience.append(item)
 
@@ -328,7 +365,7 @@ def validate(draft: TailoredResume, profile: dict, sections: dict[str, dict], bu
         "experience": experience,
         "platforms": [],                       # folded into the experience bullets
         "projects": projects,
-        "projects_first": bool(draft.projects_first),
+        "projects_first": bool(draft.projects_first) and not experience,   # a real job always leads
         "education": profile.get("education", []),
         "audit": audit,
     }
