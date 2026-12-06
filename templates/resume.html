@@ -4,22 +4,28 @@
 <meta charset="utf-8">
 <title>{{ r.name }} - Resume</title>
 <style>
-  @page { size: A4; margin: 14mm 15mm; }
+  @page { size: A4; margin: 11mm 13mm; }
   * { box-sizing: border-box; }
-  body { font-family: "Times New Roman", Georgia, serif; font-size: 10.5pt; line-height: 1.32; color: #111; margin: 0; }
-  h1 { font-size: 20pt; letter-spacing: 1px; text-align: center; margin: 0 0 2px; text-transform: uppercase; }
-  .headline { text-align: center; font-size: 11pt; margin-bottom: 3px; }
-  .contact { text-align: center; font-size: 10pt; margin-bottom: 8px; }
-  .contact a { color: #111; text-decoration: none; }
-  h2 { font-size: 11pt; text-transform: uppercase; border-bottom: 1px solid #111; margin: 10px 0 5px; padding-bottom: 1px; }
-  h3 { font-size: 10.5pt; margin: 6px 0 2px; }
-  .row { display: flex; justify-content: space-between; }
+  body { font-family: Calibri, "Segoe UI", Arial, sans-serif; font-size: 10.2pt; line-height: 1.3; color: #1a1a1a; margin: 0; }
+  h1 { font-size: 21pt; letter-spacing: .5px; text-align: center; margin: 0; font-weight: 700; color: #0b2545; }
+  .headline { text-align: center; font-size: 10.8pt; margin: 2px 0 3px; color: #13315c; font-weight: 600; }
+  .contact { text-align: center; font-size: 9.4pt; margin-bottom: 6px; color: #333; }
+  .contact a { color: #333; text-decoration: none; }
+  h2 { font-size: 10.6pt; text-transform: uppercase; letter-spacing: .8px; color: #0b2545;
+       border-bottom: 1.2px solid #0b2545; margin: 8px 0 4px; padding-bottom: 1px; }
+  .row { display: flex; justify-content: space-between; align-items: baseline; }
+  .org { font-weight: 700; }
   .sub { font-style: italic; }
-  ul { margin: 2px 0 4px; padding-left: 18px; }
-  li { margin-bottom: 2px; }
-  table.skills td { padding: 0 10px 1px 0; vertical-align: top; }
-  table.skills td:first-child { font-weight: bold; white-space: nowrap; }
-  section { page-break-inside: auto; }
+  .muted { color: #444; font-size: 9.4pt; }
+  .proj { margin-top: 4px; }
+  .proj .name { font-weight: 700; }
+  .tech { color: #13315c; font-size: 9.3pt; }
+  ul { margin: 2px 0 3px; padding-left: 16px; }
+  li { margin-bottom: 1.6px; }
+  table.skills { border-collapse: collapse; }
+  table.skills td { padding: 0 8px 1.5px 0; vertical-align: top; }
+  table.skills td:first-child { font-weight: 700; white-space: nowrap; }
+  p.summary { margin: 0; }
 </style>
 </head>
 <body>
@@ -31,41 +37,46 @@
   {% if r.contact.github %} &middot; <a href="{{ r.contact.github }}">{{ r.contact.github | replace("https://", "") }}</a>{% endif %}
 </div>
 
-<h2>Professional Summary</h2>
-<div>{{ r.summary }}</div>
+<h2>Summary</h2>
+<p class="summary">{{ r.summary }}</p>
 
 <h2>Technical Skills</h2>
 <table class="skills">
 {% for g in r.skill_groups %}<tr><td>{{ g.category }}</td><td>{{ g.skills | join(", ") }}</td></tr>{% endfor %}
 </table>
 
+{% macro experience() %}
 <h2>Professional Experience</h2>
 {% for e in r.experience %}
-<div class="row"><strong>{{ e.company }}</strong><span>{{ e.location }}</span></div>
-<div class="row"><span class="sub">{{ e.title }}</span><span>{{ e.start | fmt_month }} &ndash; {{ e.end | fmt_month }}</span></div>
+<div class="row"><span class="org">{{ e.company }}</span><span class="muted">{{ e.location }}</span></div>
+<div class="row"><span class="sub">{{ e.title }}</span><span class="muted">{{ e.start | fmt_month }} &ndash; {{ e.end | fmt_month }}</span></div>
 <ul>{% for b in e.bullets %}<li>{{ b }}</li>{% endfor %}</ul>
 {% endfor %}
-
 {% if r.platforms %}
-<h2>Platforms</h2>
 {% for p in r.platforms %}
-<h3>{{ p.name }}</h3>
+<div class="proj"><span class="name">{{ p.name }}</span></div>
 <ul>{% for b in p.bullets %}<li>{{ b }}</li>{% endfor %}</ul>
 {% endfor %}
 {% endif %}
+{% endmacro %}
 
+{% macro projects() %}
 {% if r.projects %}
-<h2>Projects</h2>
+<h2>{% if r.projects_first %}Relevant Projects{% else %}Projects{% endif %}</h2>
 {% for p in r.projects %}
-<h3>{{ p.name }}</h3>
+<div class="proj row"><span class="name">{{ p.name }}</span>{% if p.link %}<span class="muted">{{ p.link.rstrip("/").split("/") | last }}</span>{% endif %}</div>
+{% if p.tech %}<div class="tech">{{ p.tech | join(" · ") }}</div>{% endif %}
 <ul>{% for b in p.bullets %}<li>{{ b }}</li>{% endfor %}</ul>
 {% endfor %}
 {% endif %}
+{% endmacro %}
+
+{% if r.projects_first %}{{ projects() }}{{ experience() }}{% else %}{{ experience() }}{{ projects() }}{% endif %}
 
 <h2>Education</h2>
 {% for ed in r.education %}
-<div class="row"><strong>{{ ed.degree }}</strong><span>{{ ed.start }} &ndash; {{ ed.end }}</span></div>
-<div class="row"><span>{{ ed.institution }}</span><span>{{ ed.score }}</span></div>
+<div class="row"><span class="org">{{ ed.degree }}</span><span class="muted">{{ ed.start }} &ndash; {{ ed.end }}</span></div>
+<div class="row"><span>{{ ed.institution }}{% if ed.university %}, {{ ed.university }}{% endif %}</span><span class="muted">{{ ed.score }}</span></div>
 {% endfor %}
 </body>
 </html>

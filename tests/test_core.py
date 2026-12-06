@@ -4,7 +4,8 @@ from datetime import date
 from career_assist.blocklist import Blocklist
 from career_assist.config import experience_years
 from career_assist.matcher import JDAnalysis, compute_score, salary_check
-from career_assist.tailor import Bullet, Section, SkillGroup, TailoredResume, _indexed_profile, unsupported_terms, validate
+from career_assist.tailor import (ExperienceOut, OutBullet, ProjectOut, SkillGroup, TailoredResume, _indexed_profile,
+                                  experience_phrase, unsupported_claims, unsupported_terms, validate)
 
 BL = Blocklist(["Acme Consulting Private Limited", "Globex", "Blue Sky Widgets"])
 
@@ -47,26 +48,52 @@ def test_unsupported_terms():
     assert unsupported_terms("Used Java", "javascript") == ["java"]
 
 
+PROFILE_BIG = {**PROFILE,
+               "experience": [{**PROFILE["experience"][0], "bullets": ["Built REST APIs with Django.", "Built React pages.",
+                                                                       "Wrote MySQL queries for reports."]}],
+               "skills": {"Backend": ["Python", "Django", "REST APIs", "MySQL"], "Frontend": ["React", "HTML", "CSS"]},
+               "projects": [{"name": "P1", "tech": ["Django"], "bullets": ["Made a Django app with 3 pages."]},
+                            {"name": "P2", "bullets": ["Built a React dashboard."]}]}
+
+
 def test_validate_strips_fabrications():
-    _, sections, bullets = _indexed_profile(PROFILE)
+    _, sections, bullets = _indexed_profile(PROFILE_BIG)
+    ob = OutBullet
     draft = TailoredResume(
-        headline="Backend Engineer | Python, Kubernetes",
+        headline="Senior Backend Engineer | Python, Kubernetes",
         summary="Developer using Python and Django.",
-        skill_groups=[SkillGroup(category="Backend", skills=["Django", "Kubernetes", "python"])],
-        sections=[Section(id="exp0", bullets=[
-            Bullet(id="exp0.b0", text="Built scalable REST APIs with Django and Kafka."),
-            Bullet(id="exp0.b1", text="Developed React user interfaces."),
-            Bullet(id="exp9.b0", text="Invented bullet."),
+        skill_groups=[SkillGroup(category="Backend", skills=["Django", "Kubernetes", "python", "REST APIs", "MySQL"]),
+                      SkillGroup(category="Frontend", skills=["React", "HTML"])],
+        experience=[ExperienceOut(id="exp0", bullets=[
+            ob(text="Engineered RESTful APIs with Django and Kafka for the platform.", sources=["exp0.b0"]),
+            ob(text="Developed React user interfaces for the product pages.", sources=["exp0.b1"]),
+            ob(text="Built scalable Django REST APIs powering React pages end to end.", sources=["exp0.b0", "exp0.b1"]),
+            ob(text="Wrote MySQL queries powering the reporting module.", sources=["exp0.b2"]),
+            ob(text="Invented a whole new system nobody asked about.", sources=["exp9.b0"]),
         ])],
+        projects=[ProjectOut(id="proj1", bullets=[ob(text="Built an interactive React dashboard for users.",
+                                                     sources=["proj1.b0"])]),
+                  ProjectOut(id="proj0", bullets=[ob(text="Created a Django app with 12 pages for clients.",
+                                                     sources=["proj0.b0"])])],
+        projects_first=True,
     )
-    out = validate(draft, PROFILE, sections, bullets)
-    assert out["headline"] == ""
-    assert out["skill_groups"] == [{"category": "Backend", "skills": ["Django", "Python"]}]
-    exp_bullets = out["experience"][0]["bullets"]
-    assert exp_bullets[0] == "Built REST APIs with Django."      # Kafka -> reverted
-    assert exp_bullets[1] == "Developed React user interfaces."  # honest rephrase kept
-    assert len(exp_bullets) == 2
-    assert out["projects"][0]["name"] == "P1"                    # no projects chosen -> keep all
+    out = validate(draft, PROFILE_BIG, sections, bullets, "1.5+ years")
+    assert out["headline"] == ""                                   # Kubernetes -> reverted (seniority stripped too)
+    assert out["skill_groups"][0] == {"category": "Backend", "skills": ["Django", "Python", "REST APIs", "MySQL"]}
+    exp = out["experience"][0]["bullets"]
+    assert exp[0] == "Built REST APIs with Django."                 # Kafka -> original wording
+    assert exp[1] == "Developed React user interfaces for the product pages."   # honest rewrite kept
+    assert exp[2] == "Wrote MySQL queries powering the reporting module."   # 'scalable' bullet -> original = dup, dropped
+    assert len(exp) == 3                                            # unknown source dropped
+    assert [p["name"] for p in out["projects"]] == ["P2", "P1"]     # chosen order kept
+    assert out["projects"][1]["bullets"] == ["Made a Django app with 3 pages."]   # invented number -> original
+    assert out["projects_first"] is True
+
+
+def test_claims_and_phrase():
+    assert unsupported_claims("Built secure, scalable APIs", "built apis") == ["scalable", "secure"]
+    assert unsupported_claims("Built real-time chat", "real-time chat rooms") == []
+    assert experience_phrase(PROFILE, today=date(2026, 12, 1)) == "1.5+ years"
 
 
 def _analysis(**kw):

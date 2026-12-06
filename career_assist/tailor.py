@@ -1,9 +1,17 @@
-"""Tailor the master profile to a job description - select, reorder, rephrase. Never invent.
+"""Tailor the master profile to one job description - a full rewrite, never an invention.
 
-The LLM output is validated against the master profile:
-  * skills must already exist in the profile
-  * bullets are referenced by id; rephrased text may not introduce technologies the profile lacks
-  * anything that fails validation falls back to the original profile wording
+What changes per job:
+  * headline and summary written for the target role
+  * skills regrouped and ordered by what the job asks for; irrelevant skills dropped
+  * every experience bullet rewritten in the job's own terminology (facts from the work bullets and the
+    platform bullets may be merged into stronger bullets)
+  * the 2-4 most relevant projects chosen from the whole project pool and rewritten
+  * section order chosen for the role (e.g. AI projects above work experience for AI roles)
+
+What can never change (enforced by `validate`, not just by the prompt):
+  * every rewritten bullet cites the profile bullets it is based on; technologies or numbers that are not in
+    those sources make the bullet fall back to the original wording
+  * skills must exist in the profile; job titles, companies, dates and education are copied, not generated
 """
 from __future__ import annotations
 
@@ -18,7 +26,7 @@ from .llm import generate_structured
 from .matcher import JDAnalysis
 from .profile_text import all_skills, profile_as_text
 
-# Technology vocabulary used to detect fabricated tech in rephrased text.
+# Technology vocabulary used to detect fabricated tech in rewritten text.
 TECH_TERMS = [
     "python", "java", "javascript", "typescript", "kotlin", "swift", "golang", "rust", "c++", "c#",
     "scala", "ruby", "php", "dart", "flutter", "django", "django rest framework", "flask", "fastapi",
@@ -30,65 +38,145 @@ TECH_TERMS = [
     "github actions", "graphql", "grpc", "microservices", "tensorflow", "keras", "pytorch",
     "scikit-learn", "sklearn", "pandas", "numpy", "langchain", "langgraph", "llamaindex",
     "hugging face", "transformers", "openai", "gemini", "llm", "llms", "rag", "vector database",
-    "pinecone", "faiss", "chromadb", "nlp", "computer vision", "opencv", "cnn", "librosa",
+    "pinecone", "faiss", "chromadb", "nlp", "computer vision", "opencv", "cnn", "lstm", "librosa",
     "streamlit", "mlops", "mlflow", "airflow", "spark", "hadoop", "jest", "pytest", "selenium",
     "playwright", "cypress", "firebase", "nginx", "websocket", "websockets", "jwt", "oauth",
     "zoho", "wati", "whatsapp", "figma", "fine-tuning", "fine-tuned", "prompt engineering",
+    "assemblyai", "pymupdf", "pydantic", "django channels", "agents", "agentic", "embeddings",
+    "ci/cd", "linux", "power bi", "tableau", "snowflake", "databricks",
 ]
 _TERM_RES = [(t, re.compile(rf"(?<![a-z0-9]){re.escape(t)}(?![a-z0-9])")) for t in TECH_TERMS]
+_NUM = re.compile(r"\d+(?:\.\d+)?")
+# Claim words that add facts (quality, scale, process) - allowed only if the cited sources say them.
+CLAIM_TERMS = ["real-time", "realtime", "scalable", "scalability", "secure", "security", "robust", "complex",
+               "high-performance", "high performance", "performant", "comprehensive", "peer review", "peer reviews",
+               "code review", "code reviews", "production-grade", "mission-critical", "enterprise-grade", "led",
+               "mentored", "mentoring", "architected", "optimised", "optimized", "reduced", "improved", "increased",
+               "thousands", "millions", "large-scale", "distributed", "low-latency", "end-to-end testing",
+               "unit tests", "ci/cd", "deployed", "deployment", "cloud-native", "seamless", "efficient"]
+_CLAIM_RES = [(t, re.compile(rf"(?<![a-z0-9-]){re.escape(t)}(?![a-z0-9-])")) for t in CLAIM_TERMS]
+_WEAK_START = re.compile(r"^(worked|contributed|responsible|helped|assisted|involved|participated)\b", re.I)
 
 
 def unsupported_terms(text: str, source_text: str) -> list[str]:
     """Tech terms present in `text` but absent from `source_text`."""
     low, src = text.lower(), source_text.lower()
-    return [t for t, rx in _TERM_RES if rx.search(low) and not rx.search(src)]
+    singular = {t: t[:-1] for t in TECH_TERMS if t.endswith("s") and t[:-1] in TECH_TERMS}   # llms -> llm
+    out = []
+    for t, rx in _TERM_RES:
+        if rx.search(low) and not rx.search(src):
+            if t in singular and re.search(rf"(?<![a-z0-9]){re.escape(singular[t])}(?![a-z0-9])", src):
+                continue
+            out.append(t)
+    return out
 
+
+def unsupported_claims(text: str, source_text: str) -> list[str]:
+    low, src = text.lower(), source_text.lower()
+    return [t for t, rx in _CLAIM_RES if rx.search(low) and not rx.search(src)]
+
+
+def unsupported_numbers(text: str, source_text: str) -> list[str]:
+    allowed = set(_NUM.findall(source_text))
+    return [n for n in _NUM.findall(text) if n not in allowed]
+
+
+def experience_phrase(profile: dict, today: date | None = None) -> str:
+    """'1.5+ years' style phrase computed from the experience dates (never typed by the model)."""
+    from .config import experience_years
+    years = experience_years(profile, today)
+    if years < 1:
+        return f"{round(years * 12)} months"
+    return f"{int(years * 2) / 2:g}+ years"
+
+
+# ---------------------------------------------------------------- LLM output model
 
 class SkillGroup(BaseModel):
-    category: str
-    skills: list[str]
+    category: str = Field(description="Short group label, e.g. 'AI / LLM', 'Backend', 'Frontend', 'Databases'")
+    skills: list[str] = Field(description="Skills copied verbatim from PROFILE SKILLS, most relevant first")
 
 
-class Bullet(BaseModel):
-    id: str = Field(description="Bullet id from the profile, e.g. exp0.b2")
-    text: str = Field(description="Rephrased bullet, using ONLY facts from the original bullet")
+class OutBullet(BaseModel):
+    text: str = Field(description="One rewritten bullet, 16-32 words, starting with a strong past-tense verb")
+    sources: list[str] = Field(description="Ids of the profile bullets this bullet is based on, e.g. ['exp0.b1', 'plat0.b4']")
 
 
-class Section(BaseModel):
-    id: str = Field(description="Section id from the profile, e.g. exp0, plat1, proj0")
-    bullets: list[Bullet]
+class ExperienceOut(BaseModel):
+    id: str = Field(description="Experience id, e.g. exp0")
+    bullets: list[OutBullet] = Field(description="5-7 bullets, most relevant to the job first. May merge facts from this "
+                                                 "job's bullets and from the platform bullets (plat*)")
+
+
+class ProjectOut(BaseModel):
+    id: str = Field(description="Project id, e.g. proj3")
+    bullets: list[OutBullet] = Field(description="2-3 bullets; sources must be bullets of this same project")
 
 
 class TailoredResume(BaseModel):
-    headline: str = Field(description="Short headline under the name, e.g. 'Software Developer | Python, Django, React'")
-    summary: str
-    skill_groups: list[SkillGroup]
-    sections: list[Section] = Field(description="Most relevant first. Include every exp/plat section; projects only if relevant")
+    headline: str = Field(description="Line under the name: role family + 3-4 strongest matching skills, e.g. "
+                                      "'Python Developer | AI & LLM Applications | Django · React'")
+    summary: str = Field(description="2-3 sentences written for this role")
+    skill_groups: list[SkillGroup] = Field(description="4-6 groups, the job's must-have skills first")
+    experience: list[ExperienceOut]
+    projects: list[ProjectOut] = Field(description="The 2-4 most relevant projects, most relevant first")
+    projects_first: bool = Field(description="True when the chosen projects match the job better than the work "
+                                             "experience does (e.g. AI/ML roles for a web developer)")
 
 
-SYSTEM = """You tailor a candidate's resume to a job description.
-ABSOLUTE RULES - violating them is a failure:
-1. Use ONLY facts in the candidate profile. Never add a skill, tool, metric, number, responsibility
-   or title that is not explicitly in the profile.
-2. Skills in skill_groups must be copied verbatim from the profile skills list.
-3. Bullets are referenced by their id. You may reorder bullets, drop weak ones, and rephrase a bullet
-   to use the job's terminology - but the rephrased bullet must say nothing the original doesn't.
-4. Never invent percentages, user counts or other numbers.
-Goal: maximise honest relevance - put the most relevant skills, bullets and sections first, and use
-the job's own wording where it truthfully describes the candidate's work."""
+SYSTEM = """You are an expert technical resume writer for software and AI roles in India. You rewrite a
+candidate's resume for ONE specific job so it passes ATS keyword screening and impresses a recruiter in a
+6-second scan - while staying 100% truthful.
 
+TRUTH RULES (a violation is a failure):
+1. Use ONLY facts in the candidate profile. Never add a technology, tool, metric, number, user count,
+   percentage, team size, title or responsibility that the cited source bullets do not state.
+2. Every bullet lists `sources`: the ids of the profile bullets it is based on. A bullet may combine facts
+   from several sources, but must not say anything those sources don't.
+3. Skills are copied verbatim from PROFILE SKILLS. Do not list a skill the profile lacks, even if the job wants it.
+4. The candidate's experience is exactly the phrase given as EXPERIENCE - use it as written, never another number.
+
+WRITING RULES:
+- Every bullet starts with a strong past-tense verb (Built, Engineered, Designed, Developed, Integrated,
+  Automated, Implemented, Delivered, Created, Extended). Never start with Worked, Contributed,
+  Responsible, Helped or Assisted.
+- Pattern: what you built + how (technologies) + why it mattered (the business purpose stated in the source).
+- Mirror the job description's own terminology wherever it truthfully describes the work (e.g. if the JD
+  says "RESTful microservices" and the source says "REST APIs", write "RESTful APIs"; if it says
+  "third-party integrations", use that phrase).
+- Put the bullets that match the job's must-have skills first. Drop bullets irrelevant to this job.
+- Experience: 5-7 bullets. Fold the strongest platform facts (plat*) into experience bullets, naming the
+  platform domain (learning platform, coaching platform, CSR portal) - not every platform separately.
+- Projects: pick the 2-4 most relevant to THIS job (for AI/ML/LLM roles prefer the AI projects; for
+  full-stack roles prefer full-stack ones). 2-3 bullets each.
+- Summary: 2-3 crisp sentences: role family + EXPERIENCE + the job's top matched skills + the kind of
+  systems built. No clichés (passionate, hardworking, team player, dynamic, results-driven).
+- Headline and summary use a GENERIC role family (Software Engineer, Software Developer, Python Developer,
+  Full-Stack Developer, Backend Developer, AI/ML Engineer, Python & AI Developer) - never copy the target job's
+  exact title and never a seniority/level word (Associate, Junior, Senior, Lead, II, SDE-1) the candidate's
+  own title doesn't have. Headline = role family + 3-4 strongest matching skills.
+- Skills: 4-6 groups; the job's must-have skills first; drop skills irrelevant to this job.
+- No embellishing adjectives or process claims the sources don't state: real-time, scalable, secure, robust,
+  complex, comprehensive, high-performance, efficient, seamless, optimised, peer/code reviews, deployed, led,
+  architected, improved/reduced/increased. Strength comes from precise verbs and the job's keywords, not adjectives.
+- Concise: the whole resume must fit on one page: at most 6 experience bullets and 7 project bullets in total."""
+
+
+# ---------------------------------------------------------------- profile indexing
 
 def _indexed_profile(profile: dict) -> tuple[str, dict[str, dict], dict[str, str]]:
     """Render the profile with ids; return (text, sections_by_id, bullets_by_id)."""
     sections: dict[str, dict] = {}
     bullets: dict[str, str] = {}
     lines: list[str] = []
-    for prefix, key, label in (("exp", "experience", "title"), ("plat", "platforms", "name"),
-                               ("proj", "projects", "name")):
+    for prefix, key in (("exp", "experience"), ("plat", "platforms"), ("proj", "projects")):
         for i, item in enumerate(profile.get(key, [])):
             sid = f"{prefix}{i}"
             sections[sid] = {"kind": key, "item": item}
-            head = f"{item['title']} at {item['company']}" if key == "experience" else item[label]
+            if key == "experience":
+                head = f"{item['title']} at {item['company']}"
+            else:
+                head = item["name"] + (f"  [tech: {', '.join(item['tech'])}]" if item.get("tech") else "")
             lines.append(f"[{sid}] ({key}) {head}")
             for j, b in enumerate(item.get("bullets", [])):
                 bid = f"{sid}.b{j}"
@@ -100,35 +188,81 @@ def _indexed_profile(profile: dict) -> tuple[str, dict[str, dict], dict[str, str
 def tailor_resume(profile: dict, jd_text: str, analysis: JDAnalysis) -> dict:
     indexed, sections, bullets = _indexed_profile(profile)
     skills_txt = "\n".join(f"{c}: {', '.join(s)}" for c, s in (profile.get("skills") or {}).items())
+    years = experience_phrase(profile)
     prompt = (
-        f"PROFILE SUMMARY:\n{profile.get('summary', '')}\n\nPROFILE SKILLS:\n{skills_txt}\n\n"
+        f"EXPERIENCE: {years}\n\n"
+        f"PROFILE SUMMARY (original):\n{profile.get('summary', '')}\n\nPROFILE SKILLS:\n{skills_txt}\n\n"
         f"PROFILE SECTIONS AND BULLETS:\n{indexed}\n\n"
-        f"TARGET ROLE: {analysis.job_title} at {analysis.company}\n"
-        f"ATS KEYWORDS: {', '.join(analysis.ats_keywords)}\n"
-        f"MATCHED SKILLS: {', '.join(analysis.matched_required + analysis.matched_nice)}\n\n"
-        f"JOB DESCRIPTION:\n{jd_text}"
+        f"TARGET ROLE: {analysis.job_title} at {analysis.company} (track: {analysis.track})\n"
+        f"MUST-HAVE SKILLS THE CANDIDATE HAS: {', '.join(analysis.matched_required)}\n"
+        f"NICE-TO-HAVE SKILLS THE CANDIDATE HAS: {', '.join(analysis.matched_nice)}\n"
+        f"ATS KEYWORDS IN THE JOB: {', '.join(analysis.ats_keywords)}\n"
+        f"(Skills the job wants that the candidate LACKS - never claim these: {', '.join(analysis.missing_required)})\n\n"
+        f"JOB DESCRIPTION:\n{jd_text[:9000]}"
     )
-    draft = generate_structured(prompt, TailoredResume, system=SYSTEM, temperature=0.3)
-    return validate(draft, profile, sections, bullets)
+    draft = generate_structured(prompt, TailoredResume, system=SYSTEM, temperature=0.4)
+    resume = validate(draft, profile, sections, bullets, years)
+    resume["keyword_coverage"] = keyword_coverage(resume, analysis)
+    return resume
 
 
-def validate(draft: TailoredResume, profile: dict, sections: dict[str, dict],
-             bullets: dict[str, str]) -> dict:
+# ---------------------------------------------------------------- grounding
+
+def _check_bullet(b: OutBullet, allowed_prefixes: tuple[str, ...], bullets: dict[str, str],
+                  extra_source: str, audit: list[str]) -> str | None:
+    """Return the validated bullet text, the original wording if the rewrite isn't grounded, or None."""
+    srcs = [s for s in b.sources if s in bullets and s.startswith(allowed_prefixes)]
+    if not srcs:
+        audit.append(f"bullet dropped (no valid source): {b.text[:60]}")
+        return None
+    source = "\n".join(bullets[s] for s in srcs) + "\n" + extra_source
+    text = re.sub(r"\s+", " ", b.text).strip().rstrip(";")
+    problems = []
+    if bad := unsupported_terms(text, source):
+        problems.append(f"unsupported tech {bad}")
+    if bad := unsupported_numbers(text, source):
+        problems.append(f"unsupported numbers {bad}")
+    if bad := unsupported_claims(text, source):
+        problems.append(f"unsupported claims {bad}")
+    if len(text) > 300 or len(text.split()) < 6:
+        problems.append("length")
+    if problems:
+        audit.append(f"{'+'.join(srcs)} reverted to original ({'; '.join(problems)})")
+        return bullets[srcs[0]]
+    if _WEAK_START.match(text):
+        audit.append(f"weak verb kept: {text[:40]}")
+    return text
+
+
+def validate(draft: TailoredResume, profile: dict, sections: dict[str, dict], bullets: dict[str, str],
+             years: str | None = None) -> dict:
     """Ground the LLM draft in the profile and build the final render model + an audit log."""
     source = profile_as_text(profile)
+    years = years or experience_phrase(profile)
     audit: list[str] = []
 
-    # Headline & summary
-    headline, summary = draft.headline.strip(), draft.summary.strip()
+    headline = re.sub(r"\s+", " ", draft.headline).strip()
+    if re.search(r"\b(associate|junior|senior|sr\.?|lead|principal|staff|intern|ii|iii)\b", headline, re.I):
+        audit.append(f"headline seniority word removed: {headline}")
+        headline = re.sub(r"\b(associate|junior|senior|sr\.?|lead|principal|staff|intern|ii|iii)\b\s*", "", headline, flags=re.I).strip()
     if bad := unsupported_terms(headline, source):
         audit.append(f"headline reverted (unsupported: {bad})")
         headline = ""
-    bad = unsupported_terms(summary, source)
-    if bad or not summary:
-        audit.append(f"summary reverted (unsupported: {bad or 'empty'})")
+    def _summary_problems(text: str) -> list[str]:
+        return (unsupported_terms(text, source) + unsupported_numbers(text, source + " " + years)
+                + unsupported_claims(text, source))
+
+    summary = re.sub(r"\s+", " ", draft.summary).strip()
+    if bad := _summary_problems(summary):
+        # keep the tailored sentences that are clean; drop only the ones with unsupported content
+        kept = [x for x in re.split(r"(?<=[.!?])\s+", summary) if x and not _summary_problems(x)]
+        audit.append(f"summary: dropped sentence(s) with {bad}")
+        summary = " ".join(kept)
+    if len(summary.split()) < 12:
+        audit.append("summary reverted (too short after checks)")
         summary = profile.get("summary", "").strip()
 
-    # Skills: only verbatim profile skills
+    # skills: verbatim profile skills only
     known = {s.lower(): s for s in all_skills(profile)}
     skill_groups, used = [], set()
     for g in draft.skill_groups:
@@ -141,46 +275,49 @@ def validate(draft: TailoredResume, profile: dict, sections: dict[str, dict],
                 kept.append(canon)
                 used.add(canon.lower())
         if kept:
-            skill_groups.append({"category": g.category, "skills": kept})
-    if not skill_groups:
+            skill_groups.append({"category": g.category.strip(), "skills": kept})
+    if sum(len(g["skills"]) for g in skill_groups) < 6:
+        audit.append("skills reverted (too few valid)")
         skill_groups = [{"category": c, "skills": s} for c, s in (profile.get("skills") or {}).items()]
 
-    # Sections & bullets
-    chosen: dict[str, list[str]] = {}
-    order: list[str] = []
-    for sec in draft.sections:
-        if sec.id not in sections or sec.id in chosen:
-            continue
-        texts = []
-        for b in sec.bullets:
-            original = bullets.get(b.id)
-            if original is None or not b.id.startswith(sec.id + "."):
-                audit.append(f"bullet ignored (unknown id): {b.id}")
-                continue
-            text = b.text.strip() or original
-            if bad := unsupported_terms(text, original + "\n" + source):
-                audit.append(f"{b.id} reverted (unsupported: {bad})")
-                text = original
-            texts.append(text)
-        chosen[sec.id] = texts
-        order.append(sec.id)
+    # experience: rewritten bullets grounded in exp*/plat* bullets; titles/dates copied from the profile
+    experience = []
+    exp_ids = [sid for sid, s in sections.items() if s["kind"] == "experience"]
+    drafted = {e.id: e for e in draft.experience}
+    for sid in exp_ids:
+        item = dict(sections[sid]["item"])
+        texts: list[str] = []
+        for b in (drafted[sid].bullets if sid in drafted else []):
+            t = _check_bullet(b, (sid + ".", "plat"), bullets, "", audit)
+            if t and t not in texts:
+                texts.append(t)
+        if len(texts) < 3:
+            audit.append(f"{sid}: too few grounded bullets - original bullets used")
+            texts = list(item.get("bullets", []))
+        item["bullets"] = texts[:7]
+        experience.append(item)
 
-    def build(kind: str) -> list[dict]:
-        ids = [sid for sid, s in sections.items() if s["kind"] == kind]
-        if kind == "experience":           # experience stays chronological and is never dropped
-            ranked = ids
-        else:
-            ranked = [sid for sid in order if sid in ids]
-            if kind == "platforms":          # platforms are real work - never dropped
-                ranked += [sid for sid in ids if sid not in ranked]
-            elif not ranked:
-                ranked = ids
-        out = []
-        for sid in ranked:
-            item = dict(sections[sid]["item"])
-            item["bullets"] = chosen.get(sid) or item.get("bullets", [])
-            out.append(item)
-        return out
+    # projects: chosen from the pool, bullets grounded in that project's bullets (+ its tech list)
+    projects = []
+    for p in draft.projects:
+        sec = sections.get(p.id)
+        if not sec or sec["kind"] != "projects" or any(x["_id"] == p.id for x in projects):
+            continue
+        item = dict(sec["item"])
+        tech = ", ".join(item.get("tech") or [])
+        texts = []
+        for b in p.bullets:
+            t = _check_bullet(b, (p.id + ".",), bullets, tech, audit)
+            if t and t not in texts:
+                texts.append(t)
+        item["bullets"] = texts or list(item.get("bullets", []))
+        item["_id"] = p.id
+        projects.append(item)
+        if len(projects) == 4:
+            break
+    if not projects:
+        audit.append("projects: none chosen - first two used")
+        projects = [dict(s["item"], _id=sid) for sid, s in sections.items() if s["kind"] == "projects"][:2]
 
     return {
         "name": profile["name"],
@@ -188,12 +325,22 @@ def validate(draft: TailoredResume, profile: dict, sections: dict[str, dict],
         "headline": headline,
         "summary": summary,
         "skill_groups": skill_groups,
-        "experience": build("experience"),
-        "platforms": build("platforms"),
-        "projects": build("projects"),
+        "experience": experience,
+        "platforms": [],                       # folded into the experience bullets
+        "projects": projects,
+        "projects_first": bool(draft.projects_first),
         "education": profile.get("education", []),
         "audit": audit,
     }
+
+
+def keyword_coverage(resume: dict, analysis: JDAnalysis) -> dict:
+    """Which of the job's matched skills / ATS keywords actually appear in the final resume text."""
+    text = json.dumps({k: resume[k] for k in ("headline", "summary", "skill_groups", "experience", "projects")}).lower()
+    wanted = list(dict.fromkeys(analysis.matched_required + analysis.matched_nice))
+    hit = [k for k in wanted if k.lower() in text]
+    return {"matched_skills_shown": len(hit), "matched_skills_total": len(wanted),
+            "missing_from_resume": [k for k in wanted if k not in hit]}
 
 
 def write_tailored_resume(profile: dict, jd_text: str, analysis: JDAnalysis, meta: dict | None = None,
@@ -209,7 +356,8 @@ def write_tailored_resume(profile: dict, jd_text: str, analysis: JDAnalysis, met
     (out_dir / "resume.html").write_text(html, encoding="utf-8")
     (out_dir / "jd.txt").write_text(jd_text, encoding="utf-8")
     (out_dir / "analysis.json").write_text(json.dumps(
-        {**(meta or {}), **analysis.model_dump(), "guardrail_audit": resume["audit"]}, indent=2), encoding="utf-8")
+        {**(meta or {}), **analysis.model_dump(), "guardrail_audit": resume["audit"],
+         "keyword_coverage": resume.get("keyword_coverage")}, indent=2), encoding="utf-8")
     pdf = out_dir / f"{slug(profile['name']).replace('-', '_').title()}_Resume.pdf"
     html_to_pdf(html, pdf)
     return pdf, resume["audit"]

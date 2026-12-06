@@ -19,7 +19,7 @@ def profile_as_text(profile: dict) -> str:
         lines.extend(f"- {b}" for b in exp.get("bullets", []))
     for section in ("platforms", "projects"):
         for item in profile.get(section, []):
-            lines.append(item["name"])
+            lines.append(item["name"] + (f" (tech: {', '.join(item['tech'])})" if item.get("tech") else ""))
             lines.extend(f"- {b}" for b in item.get("bullets", []))
     for edu in profile.get("education", []):
         lines.append(f"{edu['degree']}, {edu['institution']}")
