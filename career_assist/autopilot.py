@@ -12,6 +12,7 @@ Safety rails (all configurable under `apply:` in settings):
 from __future__ import annotations
 
 import json
+import re
 import sys
 import random
 import time
@@ -74,18 +75,74 @@ def park_account_only(tracker: Tracker, portal_accounts: bool) -> int:
     return n
 
 
+# Product companies / MNCs known to pay well above the market for 1-3 years of experience (used when the
+# posting doesn't disclose a salary). Matched as a word inside the company name.
+HIGH_PAY_COMPANIES = [
+    "google", "microsoft", "amazon", "meta", "apple", "netflix", "uber", "atlassian", "salesforce", "adobe",
+    "oracle", "intuit", "nvidia", "qualcomm", "cisco", "vmware", "servicenow", "snowflake", "databricks",
+    "stripe", "linkedin", "paypal", "visa", "mastercard", "american express", "goldman sachs", "morgan stanley",
+    "jpmorgan", "jp morgan", "walmart", "flipkart", "phonepe", "razorpay", "cred", "swiggy", "zomato", "meesho",
+    "zepto", "groww", "zerodha", "rubrik", "nutanix", "palo alto", "zscaler", "okta", "twilio", "mongodb",
+    "elastic", "gitlab", "booking.com", "expedia", "sarvam", "glean", "atlan", "postman", "browserstack",
+    "freshworks", "zoho", "hp", "dell", "intel", "amd", "micron", "texas instruments", "samsung", "thoughtspot",
+    "coinbase", "wise", "celonis", "deutsche bank", "barclays", "chubb",
+]
+_HIGH_PAY_RES = [re.compile(rf"(?<![a-z0-9]){re.escape(c)}(?![a-z0-9])") for c in HIGH_PAY_COMPANIES]
+
+
+def pay_tier(row) -> int:
+    """3 = disclosed 20+ LPA, 2 = disclosed 15+ LPA or a known high-paying company, 1 = undisclosed, 0 = low."""
+    top = 0.0
+    try:
+        a = json.loads(row["analysis_json"] or "{}")
+        top = float(a.get("salary_max_lpa") or a.get("salary_min_lpa") or 0)
+    except (ValueError, TypeError):
+        pass
+    if top >= 20:
+        return 3
+    if top >= 15:
+        return 2
+    company = (row["company"] or "").lower()
+    if row["source"] == "careers" or any(rx.search(company) for rx in _HIGH_PAY_RES):
+        return 2
+    return 1 if not top else 0
+
+
+def age_days(row) -> float:
+    try:
+        return (datetime.now() - datetime.fromisoformat(row["discovered_at"][:19])).total_seconds() / 86400
+    except (TypeError, ValueError):
+        return 99.0
+
+
 def apply_queue(tracker: Tracker, cfg: dict, limit: int):
+    """Order: in-platform first (most reliable) -> AI roles (user's focus) -> high-paying -> fresh postings
+    (early applicants get far more recruiter views) -> sites where recruiters respond (learned) -> best score."""
     rows = tracker.jobs(status="approved", limit=1000)
     ok = [r for r in rows if (r["source"] in cfg["sources"] or r["source"] == "manual") and (r["easy_apply"] != 0 or cfg["company_sites"])]
-    # in-platform applications first (most reliable), then company sites; best score first within each
-    from .discover import is_ai_title                   # AI roles first (user's focus), then best score
+    from .discover import is_ai_title
     try:
         from .outcomes import source_weights
-        weight = source_weights(tracker.db)       # learned: sites where recruiters actually respond go first
+        weight = source_weights(tracker.db)
     except Exception:
         weight = {}
-    return sorted(ok, key=lambda r: (r["easy_apply"] == 0, not is_ai_title(r["title"]),
+
+    def fresh(r) -> int:
+        d = age_days(r)
+        return 0 if d <= 3 else 1 if d <= 7 else 2
+
+    return sorted(ok, key=lambda r: (r["easy_apply"] == 0, not is_ai_title(r["title"]), -pay_tier(r), fresh(r),
                                      -round(weight.get(r["source"], 0), 2), -(r["score"] or 0)))[:limit]
+
+
+def expire_stale(tracker: Tracker, max_age_days: int = 21) -> int:
+    """Approved jobs found more than 3 weeks ago are usually filled - stop spending applications on them."""
+    n = 0
+    for r in tracker.jobs(status="approved", limit=2000):
+        if r["source"] != "manual" and age_days(r) > max_age_days:
+            tracker.set_status(r["id"], "skipped", f"posting older than {max_age_days} days")
+            n += 1
+    return n
 
 
 def adaptive_site_caps(tracker: Tracker, per_site: int) -> dict[str, int]:
@@ -116,6 +173,8 @@ def run_apply(tracker: Tracker, profile: dict, settings: dict, submit: bool | No
         remaining = min(remaining, limit)
     if parked := park_account_only(tracker, bool(cfg.get("portal_accounts"))):
         log(f"{parked} jobs need your own account on the company portal - listed for you to apply")
+    if stale := expire_stale(tracker):
+        log(f"{stale} approved jobs older than 3 weeks skipped (probably filled)")
     queue = apply_queue(tracker, cfg, 10_000)
     # per-site daily cap: no single platform gets hammered (a LinkedIn account was banned on 2026-11-27)
     per_site = int((settings.get("limits") or {}).get("applications_per_site_per_day", 0) or 0)
@@ -357,20 +416,62 @@ def _run_autopilot(tracker: Tracker, profile: dict, settings: dict, log, skip_di
     return write_report(tracker, settings, sections, started)
 
 
+def refresh_naukri_profile(ctx, tracker: Tracker, settings: dict, log=print) -> str:
+    """Once a day, re-upload the profile resume on Naukri. Naukri ranks recently updated profiles at the top of
+    recruiter searches ("updating any information on your profile will put you on the top of recruiter
+    searches" - Naukri's own advice), so this keeps the profile fresh without changing its content."""
+    path = (settings.get("apply") or {}).get("platform_resume") or ""
+    if not path or not Path(path).exists():
+        return "no platform_resume set"
+    today = date.today().isoformat()
+    if tracker.db.execute("SELECT 1 FROM events WHERE kind = 'profile:naukri_refresh' AND at >= ?", (today,)).fetchone():
+        return "already refreshed today"
+    page = ctx.new_page()
+    try:
+        page.goto("https://www.naukri.com/mnjuser/profile", wait_until="domcontentloaded", timeout=60_000)
+        page.wait_for_timeout(6000)
+        if not page.locator("#attachCV").count():
+            return "Naukri profile page not available (logged out?)"
+        page.set_input_files("#attachCV", path)
+        page.wait_for_timeout(8000)
+        page.reload(wait_until="domcontentloaded")
+        page.wait_for_timeout(6000)
+        stamp = f"Uploaded on {datetime.now():%b %d, %Y}"
+        if stamp not in page.inner_text("body"):
+            return "upload not confirmed"
+        tracker.log_event(None, "profile:naukri_refresh", Path(path).name)
+        log("[naukri] profile resume refreshed (keeps the profile at the top of recruiter searches)")
+        return "refreshed"
+    except Exception as e:                           # noqa: BLE001 - never block a cycle on this
+        return f"{type(e).__name__}: {str(e)[:80]}"
+    finally:
+        page.close()
+
+
 def run_outcomes(tracker: Tracker, settings: dict, log=print, context=None) -> dict:
-    """Read recruiter responses (viewed / shortlisted / contacted / rejected) from the job sites."""
-    from .outcomes import check_outcomes
+    """Read recruiter responses (viewed / shortlisted / contacted / rejected) from the job sites, and keep the
+    Naukri profile fresh once a day."""
+    from .outcomes import check_outcomes, notify_positive
     sources = [s for s in (settings.get("apply") or {}).get("sources", []) if s in ("naukri", "hirist", "instahyre")]
+
+    def go(ctx):
+        r = check_outcomes(ctx, tracker.db, sources, log=log)
+        r["naukri_refresh"] = refresh_naukri_profile(ctx, tracker, settings, log) if "naukri" in sources else "-"
+        return r
+
     if context is not None:
-        res = check_outcomes(context, tracker.db, sources, log=log)
+        res = go(context)
     else:
         from .browser import browser_context
         with browser_context() as ctx:
-            res = check_outcomes(ctx, tracker.db, sources, log=log)
+            res = go(ctx)
     new = res["new"]
+    positive = [n for n in new if n["stage"] in ("shortlisted", "contacted")]
+    if positive:
+        notify_positive(positive)
     return {"new": len(new), "positive": [f"{n['stage']}: {n['title']} @ {n['company']} ({n['source']})"
-                                          for n in new if n["stage"] in ("shortlisted", "contacted")],
-            "errors": res["errors"]}
+                                          for n in positive],
+            "errors": res["errors"], "naukri_refresh": res["naukri_refresh"]}
 
 
 def write_report(tracker: Tracker, settings: dict, sections: dict, started: datetime) -> Path:

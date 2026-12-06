@@ -49,12 +49,15 @@ def ensure_schema(db: sqlite3.Connection) -> None:
 
 # ---------------------------------------------------------------- readers (one per site)
 
-def read_naukri(request, days: int = 90, max_pages: int = 30) -> list[dict]:
+def read_naukri(request, days: int = 90, max_pages: int = 30, token: str = "") -> list[dict]:
     out = []
+    headers = {"appid": "105", "systemid": "Naukri", "accept": "application/json"}
+    if token:
+        headers["authorization"] = f"Bearer {token}"
     for pn in range(1, max_pages + 1):
         r = request.get("https://www.naukri.com/cloudgateway-apply/whtma-services/v0/applyapi/v5/history"
                         f"?pageSize=10&days={days}&filterInfo=2&pageNumber={pn}",
-                        headers={"appid": "105", "systemid": "Naukri", "accept": "application/json"})
+                        headers=headers)
         if not r.ok:
             raise RuntimeError(f"Naukri history HTTP {r.status}")
         rows = (r.json() or {}).get("applyDetails") or []
@@ -151,6 +154,19 @@ def store(db: sqlite3.Connection, items: list[dict]) -> list[dict]:
     return new
 
 
+def _naukri_warmup(ctx) -> str:
+    """Load the 'My applies' page so Naukri refreshes its access token, and return that token."""
+    page = ctx.new_page()
+    try:
+        page.goto("https://www.naukri.com/myapply/historypage", wait_until="domcontentloaded", timeout=60_000)
+        page.wait_for_timeout(6000)
+    except Exception:
+        pass
+    finally:
+        page.close()
+    return next((c["value"] for c in ctx.cookies("https://www.naukri.com") if c["name"] == "nauk_at"), "")
+
+
 def check_outcomes(ctx, db: sqlite3.Connection, sources: list[str], log=print) -> dict:
     """Read every site's status data with the logged-in browser context and store what's new."""
     summary: dict = {"new": [], "errors": {}}
@@ -159,7 +175,10 @@ def check_outcomes(ctx, db: sqlite3.Connection, sources: list[str], log=print) -
         if not reader:
             continue
         try:
-            items = reader(ctx.request)
+            if src == "naukri":
+                items = reader(ctx.request, token=_naukri_warmup(ctx))
+            else:
+                items = reader(ctx.request)
         except Exception as e:                       # noqa: BLE001 - one site failing must not stop the others
             summary["errors"][src] = f"{type(e).__name__}: {str(e)[:120]}"
             log(f"[outcomes] {src}: {summary['errors'][src]}")
@@ -171,6 +190,28 @@ def check_outcomes(ctx, db: sqlite3.Connection, sources: list[str], log=print) -
         if n["stage"] in ("shortlisted", "contacted"):
             log(f"[outcomes] *** {n['stage'].upper()}: {n['title']} @ {n['company']} ({n['source']}) - check your email/messages")
     return summary
+
+
+def notify_positive(items: list[dict]) -> None:
+    """Windows desktop notification for shortlists / recruiter contact - replying fast matters (candidates who
+    answer an employer within 24h are far more likely to get an interview)."""
+    import subprocess
+    import sys
+    if sys.platform != "win32" or not items:
+        return
+    title = f"{len(items)} recruiter response(s) - reply today!"
+    body = "; ".join(f"{i['stage']}: {i['title'][:40]} @ {i['company'][:25]}" for i in items[:3])
+    esc = lambda x: x.replace("'", "''").replace("&", "and").replace("<", "").replace(">", "")
+    ps = ("[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] > $null;"
+          "$t = [Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent([Windows.UI.Notifications.ToastTemplateType]::ToastText02);"
+          f"$x = $t.GetElementsByTagName('text'); $x.Item(0).AppendChild($t.CreateTextNode('{esc(title)}')) > $null;"
+          f"$x.Item(1).AppendChild($t.CreateTextNode('{esc(body)}')) > $null;"
+          r"$app = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe';"
+          "[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($app).Show([Windows.UI.Notifications.ToastNotification]::new($t))")
+    try:
+        subprocess.run(["powershell", "-NoProfile", "-Command", ps], timeout=30, capture_output=True)
+    except Exception:
+        pass
 
 
 # ---------------------------------------------------------------- learning

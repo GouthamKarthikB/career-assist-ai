@@ -68,3 +68,24 @@ def test_store_dedupes_and_rates_drive_caps(tmp_path):
     assert r["naukri"]["responded"] == 6 and r["naukri"]["positive"] == 1 and r["instahyre"]["responded"] == 0
     caps = adaptive_site_caps(t, 25)
     assert caps["naukri"] > 25 > caps["instahyre"] >= 2
+
+
+def test_pay_tier_and_stale(tmp_path):
+    import json
+    from datetime import datetime, timedelta
+    from career_assist.autopilot import expire_stale, pay_tier
+    row = lambda **k: {"analysis_json": json.dumps(k.pop("a", {})), "company": k.get("company", "Smallco"),
+                       "source": k.get("source", "naukri")}
+    assert pay_tier(row(a={"salary_max_lpa": 24})) == 3
+    assert pay_tier(row(a={"salary_max_lpa": 16})) == 2
+    assert pay_tier(row(company="Visa Consolidated Support Services")) == 2
+    assert pay_tier(row(source="careers")) == 2
+    assert pay_tier(row()) == 1
+    assert pay_tier(row(a={"salary_max_lpa": 8})) == 0
+    t = Tracker(tmp_path / "t.db")
+    old = _applied(t, "naukri", "old")
+    t.set_status(old, "approved", "")
+    t.db.execute("UPDATE jobs SET discovered_at = ? WHERE id = ?", ((datetime.now() - timedelta(days=30)).isoformat(), old))
+    new = _applied(t, "naukri", "new")
+    t.set_status(new, "approved", "")
+    assert expire_stale(t) == 1 and t.get(old)["status"] == "skipped" and t.get(new)["status"] == "approved"
