@@ -185,6 +185,9 @@ def run_apply(tracker: Tracker, profile: dict, settings: dict, submit: bool | No
             f"SELECT {site_of}, COUNT(*) FROM events e JOIN jobs j ON j.id = e.job_id WHERE e.kind = 'status:applied' "
             "AND e.at >= ? AND e.at < ? GROUP BY 1", (day, day + "T99")).fetchall())
         site_cap = adaptive_site_caps(tracker, per_site)
+        # fixed safety ceilings per site (limits.site_caps), e.g. {linkedin: 15} - never exceeded by learning
+        for site, ceiling in ((settings.get("limits") or {}).get("site_caps") or {}).items():
+            site_cap[site] = min(site_cap.get(site, per_site), int(ceiling))
         if site_cap:
             log("per-site caps from recruiter response rates: " + ", ".join(f"{k} {v}" for k, v in site_cap.items()))
         kept = []
