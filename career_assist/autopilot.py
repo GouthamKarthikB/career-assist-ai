@@ -135,6 +135,19 @@ def apply_queue(tracker: Tracker, cfg: dict, limit: int):
                                      -round(weight.get(r["source"], 0), 2), -(r["score"] or 0)))[:limit]
 
 
+def skip_excluded_titles(tracker: Tracker, words: list[str] | None = None) -> int:
+    """Re-check approved jobs against the title filter (it may have grown since they were approved)."""
+    from .discover import DEFAULT_TITLE_EXCLUDE
+    pats = [(w, re.compile(rf"(?<![a-z0-9]){re.escape(w.lower())}(?![a-z0-9])")) for w in (words or DEFAULT_TITLE_EXCLUDE)]
+    n = 0
+    for r in tracker.jobs(status="approved", limit=2000):
+        title = (r["title"] or "").lower()
+        if r["source"] != "manual" and (hit := next((w for w, p in pats if p.search(title)), None)):
+            tracker.set_status(r["id"], "skipped", f"title contains '{hit}'")
+            n += 1
+    return n
+
+
 def expire_stale(tracker: Tracker, max_age_days: int = 21) -> int:
     """Approved jobs found more than 3 weeks ago are usually filled - stop spending applications on them."""
     n = 0
@@ -175,6 +188,8 @@ def run_apply(tracker: Tracker, profile: dict, settings: dict, submit: bool | No
         log(f"{parked} jobs need your own account on the company portal - listed for you to apply")
     if stale := expire_stale(tracker):
         log(f"{stale} approved jobs older than 3 weeks skipped (probably filled)")
+    if off := skip_excluded_titles(tracker, (settings.get("search") or {}).get("title_exclude")):
+        log(f"{off} approved jobs skipped: title is a level or stack outside your profile")
     queue = apply_queue(tracker, cfg, 10_000)
     # per-site daily cap: no single platform gets hammered (a LinkedIn account was banned on 2026-11-27)
     per_site = int((settings.get("limits") or {}).get("applications_per_site_per_day", 0) or 0)

@@ -31,7 +31,12 @@ DEFAULTS = {
 DEFAULT_TITLE_EXCLUDE = ["lead", "principal", "architect", "manager", "director", "head", "staff",
                          "intern", "internship", "trainee", "fresher", "freshers", "vp", "sales", "representative",
                          "trainer", "mentor", "faculty", "instructor", "teacher", "tutor", "apprentice",
-                         "senior", "sr", "tester", "testing", "evaluator", "annotator", "qa"]
+                         "senior", "sr", "tester", "testing", "evaluator", "annotator", "qa",
+                         # roles built on a stack the profile doesn't have (data: a .NET and a Salesforce role
+                         # scored 65+ on React/MySQL overlap alone and were applied to)
+                         ".net", "dotnet", "c#", "php", "salesforce", "sap", "abap", "servicenow", "golang",
+                         "ruby", "ios", "android", "flutter", "kotlin", "swift", "embedded", "firmware", "bsp",
+                         "cpu", "mainframe", "cobol", "magento", "wordpress", "unity"]
 
 
 # Words that say nothing about the kind of role - ignored when deciding if a title is relevant.

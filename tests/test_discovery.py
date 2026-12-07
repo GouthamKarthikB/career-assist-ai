@@ -144,9 +144,11 @@ def test_title_relevance():
         assert prefilter(_p(title=title), bl, SETTINGS, 1.5)[0] == "new", title
     assert prefilter(_p(title="Associate Sales Representative (Full Time)"), bl, SETTINGS, 1.5)[0] == "skipped"
     for title in ("Counsellor", "Instrumentation Engineer", "Business Development Executive",
-                  "Distinguished Engineer", "PHP Laravel Developer", "Site Reliability Engineer",
+                  "Distinguished Engineer", "Site Reliability Engineer",
                   "Associate Developer (Full Time)"):
         assert prefilter(_p(title=title), bl, SETTINGS, 1.5) == ("skipped", "title not related to your tracks"), title
+    for title in ("PHP Laravel Developer", "Application Developer - Microsoft .NET Stack", "Salesforce and AI Developer"):
+        assert prefilter(_p(title=title), bl, SETTINGS, 1.5)[0] == "skipped", title   # stack outside the profile
     assert prefilter(_p(title="Counsellor"), bl, {**SETTINGS, "search": {**SETTINGS["search"],
                      "require_relevant_title": False}}, 1.5)[0] == "new"
 
